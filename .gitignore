@@ -1,0 +1,11 @@
+node_modules
+dist
+.turbo
+.DS_Store
+.env
+.env.*.local
+.next
+coverage
+AGENTS.md
+CLAUDE.md
+.claude

@@ -1,0 +1,40 @@
+import type { DecideAdsRequest, DecideAdsResponse } from "@ai-ads-engine/contracts";
+import type { DbPool } from "./db.js";
+
+export async function logDecision(
+  db: DbPool,
+  input: DecideAdsRequest,
+  output: DecideAdsResponse,
+): Promise<void> {
+  const returnedAds = output.bazaar_content?.ads_content.ads.length ?? 0;
+  const adsRequestId = output.bazaar_content?.ads_content.adsRequestId ?? null;
+
+  await db.query(
+    `
+      INSERT INTO ad_decisions (
+        request_id,
+        ads_request_id,
+        stable_id_hash,
+        tier,
+        country,
+        surface,
+        query,
+        ad_unit_id,
+        returned_ads
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `,
+    [
+      input.requestId,
+      adsRequestId,
+      input.user.stableIdHash,
+      input.user.tier,
+      input.user.geo?.country ?? null,
+      input.context.surface,
+      input.context.query,
+      input.placement.adUnitId,
+      returnedAds,
+    ],
+  );
+}
+
