@@ -194,4 +194,12 @@ export const migrations: Migration[] = [
       WHERE token_id IS NOT NULL;
     `,
   },
+  {
+    id: 4,
+    name: "conversions_metadata",
+    sql: `
+      ALTER TABLE ad_conversions
+      ADD COLUMN IF NOT EXISTS metadata JSONB;
+    `,
+  },
 ];

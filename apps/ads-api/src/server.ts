@@ -1,13 +1,20 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import type { DecideAdsRequest, IngestEventsRequest } from "@ai-ads-engine/contracts";
+import type {
+  DecideAdsRequest,
+  IngestEventsRequest,
+  PostConversionRequest,
+} from "@ai-ads-engine/contracts";
 import {
   DecideAdsRequestSchema,
   IngestEventsRequestSchema,
+  PostConversionRequestSchema,
   type IngestEventsResponse,
+  type PostConversionResponse,
 } from "@ai-ads-engine/contracts";
 import type { AdsApiConfig } from "./config.js";
 import { registerAdminRoutes } from "./admin.js";
+import { getAdminKeyFromHeaders } from "./auth.js";
 import { decideAds } from "./decision.js";
 import { logDecision } from "./decision-log.js";
 import type { DbPool } from "./db.js";
@@ -22,6 +29,7 @@ import {
 } from "./pacing.js";
 import type { RedisClient } from "./redis.js";
 import crypto from "node:crypto";
+import { createAdsApiMetrics } from "./metrics.js";
 import { extractOpaqueTokenId, verifyAdToken } from "./token.js";
 
 export type AdsApiDeps = {
@@ -35,14 +43,35 @@ async function incrByBigInt(redis: RedisClient, key: string, increment: bigint):
   return BigInt(res as string);
 }
 
+function isWithinAttributionWindow(clickTime: Date, windowDays: number): boolean {
+  const windowMs = windowDays * 24 * 60 * 60 * 1000;
+  return clickTime.getTime() >= Date.now() - windowMs;
+}
+
 export function buildServer(deps: AdsApiDeps) {
   const { config, db, redis } = deps;
   // JWT-like tokens can be long; Fastify has a max param length guard.
   const app = Fastify({ logger: true, routerOptions: { maxParamLength: 4096 } });
+  const metrics = createAdsApiMetrics();
 
   void app.register(cors, {
     origin: true,
     methods: ["GET", "POST", "OPTIONS"],
+  });
+
+  app.addHook("onResponse", async (req, reply) => {
+    const route = req.routeOptions?.url ?? "unknown";
+    metrics.httpRequestsTotal.inc({
+      method: req.method,
+      route,
+      status_code: String(reply.statusCode),
+    });
+  });
+
+  app.get("/metrics", async (_req, reply) => {
+    return reply
+      .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+      .send(metrics.render());
   });
 
   registerAdminRoutes(app, { config, db: deps.db });
@@ -55,9 +84,136 @@ export function buildServer(deps: AdsApiDeps) {
       return reply.status(400).send({ error: "invalid_request", issues: parsed.error.issues });
     }
     const out = await decideAds(deps, parsed.data);
+    const returnedAds = out.bazaar_content?.ads_content?.ads?.length ?? 0;
+    metrics.adsDecisionsTotal.inc({
+      filled: returnedAds > 0 ? "true" : "false",
+      surface: parsed.data.context.surface,
+      tier: parsed.data.user.tier,
+      ad_unit_id: parsed.data.placement.adUnitId,
+    });
+    if (returnedAds > 0) {
+      metrics.adsReturnedAdsTotal.inc(
+        {
+          surface: parsed.data.context.surface,
+          tier: parsed.data.user.tier,
+          ad_unit_id: parsed.data.placement.adUnitId,
+        },
+        returnedAds,
+      );
+    }
     void logDecision(db, parsed.data, out).catch((err) => {
       req.log.warn({ err }, "ad_decision_log_failed");
     });
+    return reply.send(out);
+  });
+
+  app.post("/v1/ads/conversions", async (req, reply) => {
+    const key = getAdminKeyFromHeaders(req.headers);
+    if (!key || key !== config.adminApiKey) return reply.status(401).send({ error: "unauthorized" });
+
+    const parsed = PostConversionRequestSchema.safeParse(req.body as PostConversionRequest);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    }
+
+    const { conversionId, clickId, timestampMs, value, currency, metadata } = parsed.data;
+    const eventTime = new Date(timestampMs);
+
+    const clickRes = await db.query<{
+      request_id: string | null;
+      ad_unit_id: string | null;
+      ads_request_id: string | null;
+      ad_instance_id: string | null;
+      advertiser_id: string | null;
+      campaign_id: string | null;
+      creative_id: string | null;
+      stable_id_hash: string | null;
+      event_time: unknown;
+      client_platform: string | null;
+      client_app_version: string | null;
+      client_sdk_version: string | null;
+    }>(
+      `
+        SELECT
+          request_id,
+          ad_unit_id,
+          ads_request_id,
+          ad_instance_id,
+          advertiser_id,
+          campaign_id::text AS campaign_id,
+          creative_id,
+          stable_id_hash,
+          event_time,
+          client_platform,
+          client_app_version,
+          client_sdk_version
+        FROM ad_clicks
+        WHERE click_id = $1 OR token_id = $1
+        ORDER BY event_time DESC
+        LIMIT 1
+      `,
+      [clickId],
+    );
+
+    const click = clickRes.rows[0] ?? null;
+    const clickTime = click ? new Date(click.event_time as never) : null;
+    const attributed = !!(
+      clickTime &&
+      Number.isFinite(clickTime.getTime()) &&
+      isWithinAttributionWindow(clickTime, config.attributionWindowDays)
+    );
+
+    const res = await db.query(
+      `
+        INSERT INTO ad_conversions (
+          conversion_id,
+          click_id,
+          event_time,
+          timestamp_ms,
+          value,
+          currency,
+          request_id,
+          ad_unit_id,
+          ads_request_id,
+          ad_instance_id,
+          advertiser_id,
+          campaign_id,
+          creative_id,
+          stable_id_hash,
+          client_platform,
+          client_app_version,
+          client_sdk_version,
+          metadata
+        )
+        VALUES ($1, $2, $3::timestamptz, $4::bigint, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14, $15, $16, $17, $18::jsonb)
+        ON CONFLICT (conversion_id) DO NOTHING
+      `,
+      [
+        conversionId,
+        clickId,
+        eventTime,
+        timestampMs,
+        value ?? null,
+        currency ?? null,
+        attributed ? click?.request_id ?? null : null,
+        attributed ? click?.ad_unit_id ?? null : null,
+        attributed ? click?.ads_request_id ?? null : null,
+        attributed ? click?.ad_instance_id ?? null : null,
+        attributed ? click?.advertiser_id ?? null : null,
+        attributed ? click?.campaign_id ?? null : null,
+        attributed ? click?.creative_id ?? null : null,
+        attributed ? click?.stable_id_hash ?? null : null,
+        attributed ? click?.client_platform ?? null : null,
+        attributed ? click?.client_app_version ?? null : null,
+        attributed ? click?.client_sdk_version ?? null : null,
+        metadata ? JSON.stringify(metadata) : null,
+      ],
+    );
+
+    const accepted = (res.rowCount ?? 0) > 0;
+    if (accepted) metrics.adsEventsAcceptedTotal.inc({ type: "conversion" });
+
+    const out: PostConversionResponse = { accepted, attributed };
     return reply.send(out);
   });
 
@@ -121,6 +277,7 @@ export function buildServer(deps: AdsApiDeps) {
 
         if (res.rowCount === 0) continue;
         accepted += 1;
+        metrics.adsEventsAcceptedTotal.inc({ type: event.type });
 
         if (claims.campaignId && claims.stableIdHash) {
           const day = utcDayKey(eventTime);
@@ -211,6 +368,7 @@ export function buildServer(deps: AdsApiDeps) {
           ],
         );
         accepted += 1;
+        metrics.adsEventsAcceptedTotal.inc({ type: event.type });
         req.log.info(
           {
             type: event.type,
@@ -268,6 +426,7 @@ export function buildServer(deps: AdsApiDeps) {
         );
         if (res.rowCount === 0) continue;
         accepted += 1;
+        metrics.adsEventsAcceptedTotal.inc({ type: event.type });
         req.log.info(
           {
             type: event.type,
@@ -294,6 +453,8 @@ export function buildServer(deps: AdsApiDeps) {
     const clickId = tokenId ?? `clk_r_${crypto.randomUUID()}`;
     const nowMs = Date.now();
     const eventTime = new Date(nowMs);
+
+    metrics.adsRedirectClicksTotal.inc({ ad_unit_id: claims.adUnitId ?? "unknown" });
 
     void db
       .query(

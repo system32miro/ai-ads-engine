@@ -9,6 +9,7 @@ export type AdsApiConfig = {
   freqCapImpressionsPerDay: number;
   defaultCpmMicros: bigint;
   rolloutPercent: number;
+  attributionWindowDays: number;
 };
 
 function requiredEnv(name: string, fallback?: string): string {
@@ -43,6 +44,7 @@ export function loadConfig(): AdsApiConfig {
   const freqCapImpressionsPerDay = parseIntEnv("ADS_FREQ_CAP_IMPRESSIONS_PER_DAY", 10);
   const defaultCpmMicros = parseBigIntEnv("ADS_DEFAULT_CPM_MICROS", 1_000_000n);
   const rolloutPercent = parseIntEnv("ADS_ROLLOUT_PERCENT", 10);
+  const attributionWindowDays = parseIntEnv("ADS_ATTRIBUTION_WINDOW_DAYS", 7);
 
   return {
     port,
@@ -55,5 +57,6 @@ export function loadConfig(): AdsApiConfig {
     freqCapImpressionsPerDay: Math.max(0, freqCapImpressionsPerDay),
     defaultCpmMicros: defaultCpmMicros > 0n ? defaultCpmMicros : 1_000_000n,
     rolloutPercent: Math.min(100, Math.max(0, rolloutPercent)),
+    attributionWindowDays: Math.min(90, Math.max(1, attributionWindowDays)),
   };
 }

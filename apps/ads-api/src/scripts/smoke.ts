@@ -137,10 +137,34 @@ try {
   );
   assert(clickRow.rows[0]?.impression_id === impressionId, "expected click.impression_id to match");
 
+  const conversionId = `conv_smoke_${crypto.randomUUID()}`;
+  const convRes = await app.inject({
+    method: "POST",
+    url: "/v1/ads/conversions",
+    headers: { "x-admin-api-key": config.adminApiKey },
+    payload: {
+      conversionId,
+      clickId: tokenId,
+      timestampMs: Date.now(),
+      value: 1.23,
+      currency: "USD",
+      metadata: { source: "smoke" },
+    },
+  });
+  assert(convRes.statusCode === 200, `conversion failed: ${convRes.statusCode}`);
+  const convJson = JSON.parse(convRes.payload) as { accepted: boolean; attributed: boolean };
+  assert(convJson.accepted, "expected conversion accepted");
+  assert(convJson.attributed, "expected conversion attributed");
+
+  const convRow = await db.query<{ click_id: string | null }>(
+    `SELECT click_id FROM ad_conversions WHERE conversion_id = $1`,
+    [conversionId],
+  );
+  assert(convRow.rows[0]?.click_id === tokenId, "expected conversion.click_id to match");
+
   console.log("[ads-api] smoke ok");
 } finally {
   await app.close();
   await redis.quit();
   await db.end();
 }
-

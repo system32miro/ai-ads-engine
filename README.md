@@ -26,6 +26,15 @@ pnpm -C apps/ads-api smoke
 
 Valida o fluxo `decide → impression → click → /r/:token` e garante que clicks não são duplicados.
 
+## Observabilidade
+
+- JSON (admin): `GET /v1/admin/metrics?hours=1` (requer `x-admin-api-key`)
+- Prometheus: `GET /metrics`
+
+## Conversões (MVP)
+
+- `POST /v1/ads/conversions` (requer `x-admin-api-key`) para registar conversões e fazer atribuição por `clickId` dentro da janela `ADS_ATTRIBUTION_WINDOW_DAYS`.
+
 ## Packages
 
 - `apps/ads-api`: Decision API + event ingestion + redirect de click.

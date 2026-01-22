@@ -1,21 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import type { AdsApiConfig } from "./config.js";
 import type { DbPool } from "./db.js";
+import { getAdminKeyFromHeaders } from "./auth.js";
 
 export type AdminDeps = {
   config: AdsApiConfig;
   db: DbPool;
 };
-
-function getAdminKeyFromRequest(req: { headers: Record<string, unknown> }): string | null {
-  const auth = req.headers["authorization"];
-  if (typeof auth === "string" && auth.toLowerCase().startsWith("bearer ")) {
-    return auth.slice("bearer ".length).trim();
-  }
-  const headerKey = req.headers["x-admin-api-key"];
-  if (typeof headerKey === "string") return headerKey.trim();
-  return null;
-}
 
 function requireObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -87,7 +78,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
   void app.register(
     async (admin) => {
       admin.addHook("onRequest", async (req, reply) => {
-        const key = getAdminKeyFromRequest(req);
+        const key = getAdminKeyFromHeaders(req.headers);
         if (!key || key !== config.adminApiKey) {
           return reply.status(401).send({ error: "unauthorized" });
         }
