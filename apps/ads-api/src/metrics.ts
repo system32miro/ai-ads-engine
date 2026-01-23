@@ -59,6 +59,7 @@ export type AdsApiMetrics = {
   httpRequestsTotal: CounterMetric;
   adsDecisionsTotal: CounterMetric;
   adsReturnedAdsTotal: CounterMetric;
+  adsNoFillTotal: CounterMetric;
   adsEventsAcceptedTotal: CounterMetric;
   adsRedirectClicksTotal: CounterMetric;
   render: () => string;
@@ -83,6 +84,12 @@ export function createAdsApiMetrics(): AdsApiMetrics {
     labelNames: ["surface", "tier", "ad_unit_id"],
   });
 
+  const adsNoFillTotal = new CounterMetric({
+    name: "ads_no_fill_total",
+    help: "Total no-fill decisions by reason",
+    labelNames: ["reason", "surface", "tier", "ad_unit_id"],
+  });
+
   const adsEventsAcceptedTotal = new CounterMetric({
     name: "ads_events_accepted_total",
     help: "Total accepted ad events",
@@ -100,6 +107,7 @@ export function createAdsApiMetrics(): AdsApiMetrics {
       httpRequestsTotal.render(),
       adsDecisionsTotal.render(),
       adsReturnedAdsTotal.render(),
+      adsNoFillTotal.render(),
       adsEventsAcceptedTotal.render(),
       adsRedirectClicksTotal.render(),
     ].join("\n");
@@ -109,9 +117,9 @@ export function createAdsApiMetrics(): AdsApiMetrics {
     httpRequestsTotal,
     adsDecisionsTotal,
     adsReturnedAdsTotal,
+    adsNoFillTotal,
     adsEventsAcceptedTotal,
     adsRedirectClicksTotal,
     render,
   };
 }
-

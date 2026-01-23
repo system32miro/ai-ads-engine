@@ -15,6 +15,12 @@ export type AdsApiConfig = {
   rateLimitDecidePerMinute: number;
   rateLimitEventsPerMinute: number;
   rateLimitRedirectPerMinute: number;
+  includeDebugInfo: boolean;
+  policyBlockedDomains: string[];
+  policyBlockedKeywords: string[];
+  policyBlockedCategories: string[];
+  policyAllowedTargetSchemes: string[];
+  policyRequireAdvertiserUrl: boolean;
 };
 
 function requiredEnv(name: string, fallback?: string): string {
@@ -46,6 +52,15 @@ function parseCsvEnv(name: string, fallback: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+function parseBoolEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const v = raw.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(v)) return true;
+  if (["0", "false", "no", "off"].includes(v)) return false;
+  return fallback;
+}
+
 export function loadConfig(): AdsApiConfig {
   const port = parseIntEnv("PORT", 8787);
   const host = process.env["HOST"] ?? "0.0.0.0";
@@ -66,6 +81,15 @@ export function loadConfig(): AdsApiConfig {
   const rateLimitDecidePerMinute = parseIntEnv("ADS_RATE_LIMIT_DECIDE_PER_MIN", 0);
   const rateLimitEventsPerMinute = parseIntEnv("ADS_RATE_LIMIT_EVENTS_PER_MIN", 0);
   const rateLimitRedirectPerMinute = parseIntEnv("ADS_RATE_LIMIT_REDIRECT_PER_MIN", 0);
+  const includeDebugInfo = parseBoolEnv("ADS_INCLUDE_DEBUG_INFO", false);
+  const policyBlockedDomains = parseCsvEnv("ADS_POLICY_BLOCKED_DOMAINS", "localhost,127.0.0.1,0.0.0.0");
+  const policyBlockedKeywords = parseCsvEnv("ADS_POLICY_BLOCKED_KEYWORDS", "porn,sex,casino,bet,drugs,weapons");
+  const policyBlockedCategories = parseCsvEnv(
+    "ADS_POLICY_BLOCKED_CATEGORIES",
+    "adult,gambling,drugs,weapons,politics,hate,illegal",
+  ).map((s) => s.toLowerCase());
+  const policyAllowedTargetSchemes = parseCsvEnv("ADS_POLICY_ALLOWED_TARGET_SCHEMES", "http,https");
+  const policyRequireAdvertiserUrl = parseBoolEnv("ADS_POLICY_REQUIRE_ADVERTISER_URL", true);
 
   return {
     port,
@@ -84,5 +108,11 @@ export function loadConfig(): AdsApiConfig {
     rateLimitDecidePerMinute: Math.max(0, rateLimitDecidePerMinute),
     rateLimitEventsPerMinute: Math.max(0, rateLimitEventsPerMinute),
     rateLimitRedirectPerMinute: Math.max(0, rateLimitRedirectPerMinute),
+    includeDebugInfo,
+    policyBlockedDomains,
+    policyBlockedKeywords,
+    policyBlockedCategories,
+    policyAllowedTargetSchemes,
+    policyRequireAdvertiserUrl,
   };
 }

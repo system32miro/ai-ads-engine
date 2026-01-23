@@ -8,6 +8,7 @@
     "dev": "tsc -w -p tsconfig.json",
     "start": "node --env-file-if-exists=../../.env --enable-source-maps dist/index.js",
     "build": "tsc -p tsconfig.json",
+    "smoke": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/smoke.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

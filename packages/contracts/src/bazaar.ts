@@ -51,9 +51,10 @@ export type AdsDebugInfo = z.infer<typeof AdsDebugInfoSchema>;
 // - `ads_content`: the actual carousel payload
 // - `__debug_info`: optional debug metadata
 export const BazaarContentSchema = z.object({
-  ads_content: SearchAdsCarouselSchema,
+  // `null` is allowed only for debugging / audit scenarios where we want to attach
+  // `__debug_info` even when no ads are returned.
+  ads_content: z.union([SearchAdsCarouselSchema, z.null()]),
   __debug_info: AdsDebugInfoSchema.optional(),
   bazaar_data: z.unknown().optional(),
 });
 export type BazaarContent = z.infer<typeof BazaarContentSchema>;
-

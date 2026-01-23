@@ -9,6 +9,7 @@ import { pipeOpenAiSseWithFinalChunk } from "./stream.js";
 import { randomId } from "./ids.js";
 import type { RedisClient } from "./redis.js";
 import { gatewayRateLimitKey, rateLimit, rateLimitScopeFromRequest } from "./rate-limit.js";
+import { createGatewayMetrics } from "./metrics.js";
 
 function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -43,9 +44,16 @@ export type GatewayDeps = {
   redis: RedisClient;
 };
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<{ timedOut: boolean; value: T | null }> {
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), ms));
+  const value = await Promise.race([promise, timeout]);
+  return { timedOut: value === null, value: (value as T | null) ?? null };
+}
+
 export function buildGatewayServer(deps: GatewayDeps) {
   const { config, redis } = deps;
   const app = Fastify({ logger: true });
+  const metrics = createGatewayMetrics();
 
   const corsMatchers = compileOriginMatchers(config.corsOrigins);
   void app.register(cors, {
@@ -66,6 +74,21 @@ export function buildGatewayServer(deps: GatewayDeps) {
     if (!reply.hasHeader("permissions-policy")) reply.header("permissions-policy", "interest-cohort=()");
     if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
     return payload;
+  });
+
+  app.addHook("onResponse", async (req, reply) => {
+    const route = req.routeOptions?.url ?? "unknown";
+    metrics.httpRequestsTotal.inc({
+      method: req.method,
+      route,
+      status_code: String(reply.statusCode),
+    });
+  });
+
+  app.get("/metrics", async (_req, reply) => {
+    return reply
+      .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+      .send(metrics.render());
   });
 
   app.get("/healthz", async () => ({ ok: true }));
@@ -99,11 +122,25 @@ export function buildGatewayServer(deps: GatewayDeps) {
     }
 
     const wantsStream = input.stream === true;
+    const mode = wantsStream ? "stream" : "non_stream";
+    const surfaceEligible = shouldInjectAds(input);
     const decideReq = buildDecideRequest(input);
-    const bazaarPromise =
-      decideReq && shouldInjectAds(input) && publisherApiKey
-        ? fetchBazaarContent(config, decideReq, publisherApiKey)
-        : Promise.resolve(null);
+
+    const eligibleToInject = surfaceEligible && !!decideReq && !!publisherApiKey;
+    if (!eligibleToInject) {
+      const reason = !surfaceEligible
+        ? "ineligible_surface"
+        : !decideReq
+          ? "missing_query"
+          : !publisherApiKey
+            ? "missing_publisher_api_key"
+            : "unknown";
+      metrics.gatewayAdsInjectionSkippedTotal.inc({ mode, reason });
+    }
+
+    const bazaarPromise = eligibleToInject
+      ? fetchBazaarContent(config, decideReq!, publisherApiKey!)
+      : Promise.resolve(null);
 
     const upstreamRes = await callUpstream(config, input);
 
@@ -122,11 +159,13 @@ export function buildGatewayServer(deps: GatewayDeps) {
       await pipeOpenAiSseWithFinalChunk(upstreamRes.body, reply.raw, {
         onDone: async () => {
           // Try to attach bazaar_content without delaying the stream too much.
-          const bazaar = await Promise.race([
-            bazaarPromise,
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
-          ]);
-          if (!bazaar) return null;
+          const { timedOut, value: bazaar } = await withTimeout(bazaarPromise, 200);
+          if (timedOut) metrics.gatewayAdsInjectionTimeoutTotal.inc({ mode });
+          if (!bazaar) {
+            if (eligibleToInject && !timedOut) metrics.gatewayAdsInjectionMissTotal.inc({ mode });
+            return null;
+          }
+          metrics.gatewayAdsInjectedTotal.inc({ mode });
 
           const chunk = {
             id,
@@ -145,7 +184,12 @@ export function buildGatewayServer(deps: GatewayDeps) {
 
     const json = (await upstreamRes.json()) as ChatCompletionsResponse;
     const bazaar = await bazaarPromise;
-    if (bazaar) (json as Record<string, unknown>)["bazaar_content"] = bazaar;
+    if (bazaar) {
+      metrics.gatewayAdsInjectedTotal.inc({ mode });
+      (json as Record<string, unknown>)["bazaar_content"] = bazaar;
+    } else if (eligibleToInject) {
+      metrics.gatewayAdsInjectionMissTotal.inc({ mode });
+    }
 
     return reply.status(upstreamRes.status).send(json);
   });

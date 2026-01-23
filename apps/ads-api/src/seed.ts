@@ -1,5 +1,6 @@
 import type { DbPool } from "./db.js";
 import crypto from "node:crypto";
+import type { PoolClient } from "pg";
 
 function hashApiKey(apiKey: string): string {
   return crypto.createHash("sha256").update(apiKey).digest("base64url");
@@ -45,22 +46,102 @@ const SEED_ADVERTISERS: SeedAdvertiser[] = [
   },
 ];
 
-// Network advertiser available to all publishers via network campaigns.
+// Global network inventory (publisher_id NULL) used as fallback for new publishers.
+// Use unique IDs to avoid collisions with direct advertisers created per tenant.
 const NETWORK_ADVERTISER: SeedAdvertiser = {
-  id: "testco",
-  name: "TestCo",
+  id: "network_demo",
+  name: "Network Demo",
   url: "https://example.com",
+  faviconUrl: "https://www.google.com/s2/favicons?sz=128&domain_url=example.com",
 };
 
 const NETWORK_CREATIVE: SeedCreative = {
-  id: "testco_laptop_1",
-  advertiserId: "testco",
-  companyName: "TestCo",
-  title: "TestCo Laptop — built for devs",
-  body: "Fast, light, battery all day.",
-  targetUrl: "https://example.com/testco",
-  keywords: ["laptop", "notebook", "coding", "dev", "developer"],
+  id: "network_demo_laptop_1",
+  advertiserId: "network_demo",
+  companyName: "Network Demo",
+  title: "Network Laptop — built for coding",
+  body: "Oferta global (network) para preencher inventário quando o publisher não tem campanhas direct.",
+  imageUrl: "https://picsum.photos/seed/network-demo/256/256",
+  faviconUrl: "https://www.google.com/s2/favicons?sz=128&domain_url=example.com",
+  targetUrl: "https://example.com/network-demo",
+  keywords: ["laptop", "notebook", "coding", "developer", "dev"],
 };
+
+async function ensureNetworkInventory(client: PoolClient): Promise<void> {
+  await client.query(
+    `
+      INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
+      VALUES ($1, $2, $3, $4, NULL)
+      ON CONFLICT (id) DO UPDATE SET
+        name = EXCLUDED.name,
+        url = EXCLUDED.url,
+        favicon_url = EXCLUDED.favicon_url,
+        publisher_id = NULL,
+        updated_at = now()
+    `,
+    [NETWORK_ADVERTISER.id, NETWORK_ADVERTISER.name, NETWORK_ADVERTISER.url, NETWORK_ADVERTISER.faviconUrl ?? null],
+  );
+
+  const existingCampaign = await client.query<{ id: string }>(
+    `
+      SELECT id::text AS id
+      FROM campaigns
+      WHERE advertiser_id = $1 AND source = 'network'
+      ORDER BY created_at DESC
+      LIMIT 1
+    `,
+    [NETWORK_ADVERTISER.id],
+  );
+  let networkCampaignId = existingCampaign.rows[0]?.id ?? null;
+
+  if (!networkCampaignId) {
+    const networkCampaignRes = await client.query<{ id: string }>(
+      `
+        INSERT INTO campaigns (advertiser_id, publisher_id, name, source, status, priority)
+        VALUES ($1, NULL, $2, 'network', 'active', 50)
+        RETURNING id::text
+      `,
+      [NETWORK_ADVERTISER.id, `${NETWORK_ADVERTISER.name} — Network`],
+    );
+    networkCampaignId = networkCampaignRes.rows[0]?.id ?? null;
+  }
+  if (!networkCampaignId) return;
+
+  await client.query(
+    `
+      INSERT INTO creatives (
+        id, campaign_id, advertiser_id, publisher_id, status,
+        company_name, title, body, image_url, favicon_url, target_url, keywords
+      )
+      VALUES ($1, $2::uuid, $3, NULL, 'active', $4, $5, $6, $7, $8, $9, $10)
+      ON CONFLICT (id) DO UPDATE SET
+        campaign_id = EXCLUDED.campaign_id,
+        advertiser_id = EXCLUDED.advertiser_id,
+        publisher_id = NULL,
+        status = EXCLUDED.status,
+        company_name = EXCLUDED.company_name,
+        title = EXCLUDED.title,
+        body = EXCLUDED.body,
+        image_url = EXCLUDED.image_url,
+        favicon_url = EXCLUDED.favicon_url,
+        target_url = EXCLUDED.target_url,
+        keywords = EXCLUDED.keywords,
+        updated_at = now()
+    `,
+    [
+      NETWORK_CREATIVE.id,
+      networkCampaignId,
+      NETWORK_CREATIVE.advertiserId,
+      NETWORK_CREATIVE.companyName,
+      NETWORK_CREATIVE.title,
+      NETWORK_CREATIVE.body ?? null,
+      NETWORK_CREATIVE.imageUrl ?? null,
+      NETWORK_CREATIVE.faviconUrl ?? null,
+      NETWORK_CREATIVE.targetUrl,
+      NETWORK_CREATIVE.keywords,
+    ],
+  );
+}
 
 const SEED_CREATIVES: SeedCreative[] = [
   {
@@ -127,6 +208,16 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
         `,
         [keyHash],
       );
+    }
+
+    // Always ensure there is at least one global network campaign so new publishers are not "empty".
+    await client.query("BEGIN");
+    try {
+      await ensureNetworkInventory(client);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
     }
 
     const creativesCount = await client.query<{ count: string }>(
@@ -202,62 +293,6 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
             creative.faviconUrl ?? null,
             creative.targetUrl,
             creative.keywords,
-          ],
-        );
-      }
-
-      // Seed a network advertiser and campaign (available to any publisher).
-      await client.query(
-        `
-          INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
-          VALUES ($1, $2, $3, NULL, NULL)
-          ON CONFLICT (id) DO UPDATE SET
-            name = EXCLUDED.name,
-            url = EXCLUDED.url,
-            updated_at = now()
-        `,
-        [NETWORK_ADVERTISER.id, NETWORK_ADVERTISER.name, NETWORK_ADVERTISER.url],
-      );
-
-      const networkCampaignRes = await client.query<{ id: string }>(
-        `
-          INSERT INTO campaigns (advertiser_id, publisher_id, name, source, status, priority)
-          VALUES ($1, NULL, $2, 'network', 'active', 50)
-          RETURNING id::text
-        `,
-        [NETWORK_ADVERTISER.id, `${NETWORK_ADVERTISER.name} — Network`],
-      );
-      const networkCampaignId = networkCampaignRes.rows[0]?.id;
-
-      if (networkCampaignId) {
-        await client.query(
-          `
-            INSERT INTO creatives (
-              id, campaign_id, advertiser_id, publisher_id, status,
-              company_name, title, body, image_url, favicon_url, target_url, keywords
-            )
-            VALUES ($1, $2::uuid, $3, NULL, 'active', $4, $5, $6, NULL, NULL, $7, $8)
-            ON CONFLICT (id) DO UPDATE SET
-              campaign_id = EXCLUDED.campaign_id,
-              advertiser_id = EXCLUDED.advertiser_id,
-              publisher_id = EXCLUDED.publisher_id,
-              status = EXCLUDED.status,
-              company_name = EXCLUDED.company_name,
-              title = EXCLUDED.title,
-              body = EXCLUDED.body,
-              target_url = EXCLUDED.target_url,
-              keywords = EXCLUDED.keywords,
-              updated_at = now()
-          `,
-          [
-            NETWORK_CREATIVE.id,
-            networkCampaignId,
-            NETWORK_CREATIVE.advertiserId,
-            NETWORK_CREATIVE.companyName,
-            NETWORK_CREATIVE.title,
-            NETWORK_CREATIVE.body ?? null,
-            NETWORK_CREATIVE.targetUrl,
-            NETWORK_CREATIVE.keywords,
           ],
         );
       }

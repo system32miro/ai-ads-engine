@@ -298,4 +298,50 @@ export const migrations: Migration[] = [
       ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
     `,
   },
+  {
+    id: 7,
+    name: "decision_ads_audit",
+    sql: `
+      CREATE TABLE IF NOT EXISTS ad_decision_ads (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        ads_request_id TEXT NOT NULL,
+        publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL,
+        request_id TEXT,
+        ad_unit_id TEXT,
+        ad_instance_id TEXT,
+        advertiser_id TEXT,
+        campaign_id UUID,
+        creative_id TEXT,
+        reasons JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS ad_decision_ads_ads_request_id_idx ON ad_decision_ads(ads_request_id);
+      CREATE INDEX IF NOT EXISTS ad_decision_ads_publisher_id_idx ON ad_decision_ads(publisher_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS ad_decision_ads_unique_idx ON ad_decision_ads(ads_request_id, ad_instance_id);
+    `,
+  },
+  {
+    id: 8,
+    name: "decision_no_fill_reason",
+    sql: `
+      ALTER TABLE ad_decisions
+      ADD COLUMN IF NOT EXISTS no_fill_reason TEXT;
+
+      ALTER TABLE ad_decisions
+      ADD COLUMN IF NOT EXISTS decision_reason_codes JSONB;
+
+      CREATE INDEX IF NOT EXISTS ad_decisions_no_fill_reason_idx ON ad_decisions(no_fill_reason);
+    `,
+  },
+  {
+    id: 9,
+    name: "decision_query_policy",
+    sql: `
+      ALTER TABLE ad_decisions
+      ADD COLUMN IF NOT EXISTS query_policy_allowed BOOLEAN;
+
+      ALTER TABLE ad_decisions
+      ADD COLUMN IF NOT EXISTS query_policy_reason_codes JSONB;
+    `,
+  },
 ];

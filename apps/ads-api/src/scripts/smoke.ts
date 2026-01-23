@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { loadConfig } from "../config.js";
 import { createDbPool } from "../db.js";
+import type { DbPool } from "../db.js";
 import { runMigrations } from "../migrate.js";
 import { createRedisClient } from "../redis.js";
 import { seedIfEmpty } from "../seed.js";
@@ -30,6 +31,20 @@ function pickEligibleStableId(prefix: string, rolloutPercent: number): string {
 
 function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForDecisionNoFillReason(db: DbPool, requestId: string, expected: string): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    const res = await db.query<{ no_fill_reason: string | null }>(
+      `SELECT no_fill_reason FROM ad_decisions WHERE request_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [requestId],
+    );
+    const got = res.rows[0]?.no_fill_reason ?? null;
+    if (got === expected) return;
+    await waitMs(25);
+  }
+  throw new Error(`expected no_fill_reason=${expected} for request_id=${requestId}`);
 }
 
 const config = loadConfig();
@@ -65,8 +80,13 @@ try {
   const keyJson = JSON.parse(keyRes.payload) as { id?: string; apiKey?: string };
   assert(keyJson.id && keyJson.apiKey, "expected publisher key id + apiKey");
 
-  const stableIdHash = pickEligibleStableId("smoke-user", config.rolloutPercent);
+  // Use a unique stableIdHash per run so frequency caps never make the smoke test flaky.
+  const stableIdHash = pickEligibleStableId(
+    `smoke-user-${crypto.randomBytes(6).toString("hex")}`,
+    config.rolloutPercent,
+  );
   const requestId = `smoke_req_${crypto.randomUUID()}`;
+  const blockedRequestId = `smoke_req_policy_${crypto.randomUUID()}`;
 
   const decideRes = await app.inject({
     method: "POST",
@@ -81,13 +101,61 @@ try {
   });
   assert(decideRes.statusCode === 200, `decide failed: ${decideRes.statusCode}`);
 
+  const policyRes = await app.inject({
+    method: "POST",
+    url: "/v1/ads/decide",
+    headers: { "x-publisher-api-key": keyJson.apiKey },
+    payload: {
+      requestId: blockedRequestId,
+      user: { stableIdHash, tier: "free", geo: { country: "US" } },
+      context: { query: "best casino online", surface: "search" },
+      placement: { adUnitId: "search_carousel_1", format: "carousel", maxAds: 2 },
+    },
+  });
+  assert(policyRes.statusCode === 200, `policy decide failed: ${policyRes.statusCode}`);
+  const policyJson = JSON.parse(policyRes.payload) as {
+    bazaar_content: { ads_content: unknown | null; __debug_info?: unknown } | null;
+  };
+  // When debug info is enabled, bazaar_content is { ads_content: null, __debug_info: {...} }
+  // When disabled, bazaar_content is null. Either way, ads_content should be null.
+  const policyAdsContent = policyJson.bazaar_content?.ads_content ?? null;
+  assert(policyAdsContent === null, "expected policy-blocked decide to return ads_content=null");
+  await waitForDecisionNoFillReason(db, blockedRequestId, "policy_blocked_query");
+
+  const policyAuditRes = await app.inject({
+    method: "GET",
+    url: `/v1/admin/audit/request/${encodeURIComponent(blockedRequestId)}`,
+    headers: { "x-admin-api-key": config.adminApiKey },
+  });
+  assert(policyAuditRes.statusCode === 200, `policy audit failed: ${policyAuditRes.statusCode}`);
+  const policyAuditJson = JSON.parse(policyAuditRes.payload) as {
+    decision?: { queryPolicy?: { allowed?: boolean; reasonCodes?: unknown } | null } | null;
+  };
+  const reasonCodes = policyAuditJson.decision?.queryPolicy?.reasonCodes;
+  const rc = Array.isArray(reasonCodes) ? reasonCodes : [];
+  assert(rc.includes("blocked_keyword:casino"), "expected audit to include blocked_keyword:casino");
+
   const decideJson = JSON.parse(decideRes.payload) as {
-    bazaar_content: { ads_content: { type: string; adsRequestId: string; ads: Array<{ adInstanceId: string; adDataToken: string }> } } | null;
+    bazaar_content:
+      | {
+          ads_content: { type: string; adsRequestId: string; ads: Array<{ adInstanceId: string; adDataToken: string }> };
+        }
+      | null;
   };
   const carousel = decideJson.bazaar_content?.ads_content ?? null;
   assert(carousel?.type === "SearchAdsCarousel", "expected SearchAdsCarousel response");
   const firstAd = carousel.ads[0];
   assert(firstAd, "expected at least 1 ad");
+
+  // Audit endpoint should show decision + servedAds row(s) for this adsRequestId.
+  const auditRes = await app.inject({
+    method: "GET",
+    url: `/v1/admin/audit/ads-request/${encodeURIComponent(carousel.adsRequestId)}`,
+    headers: { "x-admin-api-key": config.adminApiKey },
+  });
+  assert(auditRes.statusCode === 200, `audit failed: ${auditRes.statusCode}`);
+  const auditJson = JSON.parse(auditRes.payload) as { servedAds?: unknown[] };
+  assert(Array.isArray(auditJson.servedAds) && auditJson.servedAds.length > 0, "expected servedAds in audit");
 
   const token = firstAd.adDataToken;
   const tokenId = extractOpaqueTokenId(token);

@@ -10,6 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "db:migrate": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/migrate.js",
     "db:seed": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/seed.js",
+    "offers:ingest": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/offers-ingest.js",
+    "offers:smoke": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/offers-smoke.js",
     "smoke": "node --env-file-if-exists=../../.env --enable-source-maps dist/scripts/smoke.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

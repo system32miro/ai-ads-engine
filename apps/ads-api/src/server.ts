@@ -158,8 +158,9 @@ export function buildServer(deps: AdsApiDeps) {
     if (!parsed.success) {
       return reply.status(400).send({ error: "invalid_request", issues: parsed.error.issues });
     }
-    const out = await decideAds(deps, publisherId, parsed.data);
-    const returnedAds = out.bazaar_content?.ads_content?.ads?.length ?? 0;
+    const decided = await decideAds(deps, publisherId, parsed.data);
+    const out = decided.output;
+    const returnedAds = decided.meta.returnedAds;
     metrics.adsDecisionsTotal.inc({
       filled: returnedAds > 0 ? "true" : "false",
       surface: parsed.data.context.surface,
@@ -175,8 +176,15 @@ export function buildServer(deps: AdsApiDeps) {
         },
         returnedAds,
       );
+    } else {
+      metrics.adsNoFillTotal.inc({
+        reason: decided.meta.noFillReason ?? "unknown",
+        surface: parsed.data.context.surface,
+        tier: parsed.data.user.tier,
+        ad_unit_id: parsed.data.placement.adUnitId,
+      });
     }
-    void logDecision(db, publisherId, parsed.data, out).catch((err) => {
+    void logDecision(db, publisherId, parsed.data, out, decided.meta).catch((err) => {
       req.log.warn({ err }, "ad_decision_log_failed");
     });
     return reply.send(out);

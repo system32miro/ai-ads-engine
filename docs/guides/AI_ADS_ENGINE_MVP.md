@@ -21,9 +21,9 @@ ads como **Content Type** (ex.: `bazaar_content`) que o cliente apenas renderiza
 
 Formato canónico para clientes:
 
-- `BazaarContentWrapper`
-  - `adsContent: SearchAdsCarousel`
-  - `debugInfo?: AdsDebugInfo` (apenas modo debug)
+- `bazaar_content: BazaarContent | null`
+  - `ads_content: SearchAdsCarousel | null`
+  - `__debug_info?: AdsDebugInfo` (apenas modo debug)
 - `SearchAdsCarousel`
   - `type: "SearchAdsCarousel"`
   - `adsRequestId: string`
@@ -35,6 +35,11 @@ Formato canónico para clientes:
   - `target: { type: "Url", value: string }`
   - `adDataToken: string` (token opaco assinado; ver “Tokens”)
 
+Notas:
+
+- Em modo normal (debug off), quando não há ads: `bazaar_content = null`.
+- Em modo debug (`ADS_INCLUDE_DEBUG_INFO=true`), decisões no-fill retornam `bazaar_content` com `ads_content = null` para anexar `__debug_info` (ex.: `noFillReason`, `queryPolicy.reasonCodes`).
+
 ## Serviços (MVP)
 
 ### `ads-api` (HTTP)
@@ -43,12 +48,17 @@ Endpoints:
 
 - `POST /v1/ads/decide`
   - entrada: contexto (query/intent/surface), user (tier/geo/locale/consent), placement (ad_unit).
-  - saída: `BazaarContentWrapper | null`.
+  - saída: `bazaar_content` (carousel) ou `null` (no-fill; exceto debug).
 - `POST /v1/ads/events`
   - entrada: `impression|click|conversion` + `adDataToken` + metadados.
   - saída: `202 Accepted`.
 - `GET /r/:adDataToken` (recomendado)
   - valida token, regista click e faz `302` para o `target.value`.
+
+Admin/audit:
+
+- `GET /v1/admin/audit/ads-request/:adsRequestId` → decisão + ads servidos + events.
+- `GET /v1/admin/audit/request/:requestId` → funciona também quando não existe `adsRequestId` (no-fill).
 
 ### `ads-worker` (jobs)
 

@@ -113,6 +113,17 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
         const decisionsTotal = Number(decisionsAgg.rows[0]?.total ?? "0");
         const decisionsFilled = Number(decisionsAgg.rows[0]?.filled ?? "0");
 
+        const noFillReasonsAgg = await db.query<{ no_fill_reason: string | null; count: string }>(
+          `
+            SELECT no_fill_reason, COUNT(*)::text AS count
+            FROM ad_decisions
+            WHERE created_at >= $1::timestamptz AND returned_ads = 0
+            GROUP BY no_fill_reason
+            ORDER BY COUNT(*) DESC
+          `,
+          [since],
+        );
+
         const impressionsAgg = await db.query<{ count: string }>(
           `
             SELECT COUNT(*)::text AS count
@@ -252,6 +263,10 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
             filled: decisionsFilled,
             fillRate: decisionsTotal > 0 ? decisionsFilled / decisionsTotal : 0,
           },
+          noFillReasons: noFillReasonsAgg.rows.map((r) => ({
+            reason: r.no_fill_reason ?? "unknown",
+            count: Number(r.count ?? "0"),
+          })),
           events: {
             impressions,
             clicks,
@@ -820,6 +835,472 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
         const res = await db.query("DELETE FROM creatives WHERE id = $1 RETURNING id", [id]);
         if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
         return reply.status(204).send();
+      });
+
+      // Audit trail (decision → ads → events) by adsRequestId
+      admin.get("/audit/ads-request/:adsRequestId", async (req, reply) => {
+        const params = req.params as { adsRequestId?: string };
+        const adsRequestId = params.adsRequestId;
+        if (!adsRequestId) return reply.status(400).send({ error: "invalid_request" });
+
+        const toStringArray = (value: unknown): string[] => {
+          if (!Array.isArray(value)) return [];
+          return value.filter((v): v is string => typeof v === "string");
+        };
+
+        const decisionRes = await db.query(
+          `
+            SELECT
+              id::text AS id,
+              request_id,
+              ads_request_id,
+              publisher_id,
+              tier,
+              country,
+              surface,
+              query,
+              ad_unit_id,
+              returned_ads,
+              no_fill_reason,
+              decision_reason_codes,
+              query_policy_allowed,
+              query_policy_reason_codes,
+              created_at
+            FROM ad_decisions
+            WHERE ads_request_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1
+          `,
+          [adsRequestId],
+        );
+        const decision = decisionRes.rows[0] ?? null;
+
+        const servedAdsRes = await db.query(
+          `
+            SELECT
+              id::text AS id,
+              ads_request_id,
+              publisher_id,
+              request_id,
+              ad_unit_id,
+              ad_instance_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              reasons,
+              created_at
+            FROM ad_decision_ads
+            WHERE ads_request_id = $1
+            ORDER BY created_at ASC
+          `,
+          [adsRequestId],
+        );
+
+        const impressionsRes = await db.query(
+          `
+            SELECT
+              impression_id,
+              event_time,
+              timestamp_ms,
+              viewability_ms,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              created_at
+            FROM ad_impressions
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        const clicksRes = await db.query(
+          `
+            SELECT
+              click_id,
+              token_id,
+              impression_id,
+              event_time,
+              timestamp_ms,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              created_at
+            FROM ad_clicks
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        const conversionsRes = await db.query(
+          `
+            SELECT
+              conversion_id,
+              click_id,
+              event_time,
+              timestamp_ms,
+              value,
+              currency,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              metadata,
+              created_at
+            FROM ad_conversions
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        return reply.send({
+          adsRequestId,
+          decision: decision
+            ? {
+                id: decision.id,
+                requestId: decision.request_id,
+                publisherId: decision.publisher_id,
+                tier: decision.tier,
+                country: decision.country,
+                surface: decision.surface,
+                query: decision.query,
+                adUnitId: decision.ad_unit_id,
+                returnedAds: decision.returned_ads,
+                noFillReason: (decision.no_fill_reason as string | null) ?? null,
+                decisionReasonCodes: toStringArray(decision.decision_reason_codes as unknown),
+                queryPolicy:
+                  decision.query_policy_allowed === null || decision.query_policy_allowed === undefined
+                    ? null
+                    : {
+                        allowed: Boolean(decision.query_policy_allowed),
+                        reasonCodes: toStringArray(decision.query_policy_reason_codes as unknown),
+                      },
+                createdAt: (decision.created_at as Date).toISOString(),
+              }
+            : null,
+          servedAds: servedAdsRes.rows.map((r) => ({
+            id: r.id as string,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            requestId: (r.request_id as string | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            reasons: (r.reasons as unknown) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          impressions: impressionsRes.rows.map((r) => ({
+            impressionId: r.impression_id as string,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            viewabilityMs: (r.viewability_ms as number | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          clicks: clicksRes.rows.map((r) => ({
+            clickId: r.click_id as string,
+            tokenId: (r.token_id as string | null) ?? null,
+            impressionId: (r.impression_id as string | null) ?? null,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          conversions: conversionsRes.rows.map((r) => ({
+            conversionId: r.conversion_id as string,
+            clickId: (r.click_id as string | null) ?? null,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            value: (r.value as number | null) ?? null,
+            currency: (r.currency as string | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            metadata: (r.metadata as unknown) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+        });
+      });
+
+      // Audit trail (decision → ads → events) by requestId (works for no-fill decisions too)
+      admin.get("/audit/request/:requestId", async (req, reply) => {
+        const params = req.params as { requestId?: string };
+        const requestId = params.requestId;
+        if (!requestId) return reply.status(400).send({ error: "invalid_request" });
+
+        const toStringArray = (value: unknown): string[] => {
+          if (!Array.isArray(value)) return [];
+          return value.filter((v): v is string => typeof v === "string");
+        };
+
+        const decisionRes = await db.query(
+          `
+            SELECT
+              id::text AS id,
+              request_id,
+              ads_request_id,
+              publisher_id,
+              tier,
+              country,
+              surface,
+              query,
+              ad_unit_id,
+              returned_ads,
+              no_fill_reason,
+              decision_reason_codes,
+              query_policy_allowed,
+              query_policy_reason_codes,
+              created_at
+            FROM ad_decisions
+            WHERE request_id = $1
+            ORDER BY created_at DESC
+            LIMIT 1
+          `,
+          [requestId],
+        );
+        const decision = decisionRes.rows[0] ?? null;
+        const adsRequestId = (decision?.ads_request_id as string | null) ?? null;
+
+        if (!adsRequestId) {
+          return reply.send({
+            requestId,
+            adsRequestId: null,
+            decision: decision
+              ? {
+                  id: decision.id,
+                  requestId: decision.request_id,
+                  publisherId: decision.publisher_id,
+                  tier: decision.tier,
+                  country: decision.country,
+                  surface: decision.surface,
+                  query: decision.query,
+                  adUnitId: decision.ad_unit_id,
+                  returnedAds: decision.returned_ads,
+                  noFillReason: (decision.no_fill_reason as string | null) ?? null,
+                  decisionReasonCodes: toStringArray(decision.decision_reason_codes as unknown),
+                  queryPolicy:
+                    decision.query_policy_allowed === null || decision.query_policy_allowed === undefined
+                      ? null
+                      : {
+                          allowed: Boolean(decision.query_policy_allowed),
+                          reasonCodes: toStringArray(decision.query_policy_reason_codes as unknown),
+                        },
+                  createdAt: (decision.created_at as Date).toISOString(),
+                }
+              : null,
+            servedAds: [],
+            impressions: [],
+            clicks: [],
+            conversions: [],
+          });
+        }
+
+        const servedAdsRes = await db.query(
+          `
+            SELECT
+              id::text AS id,
+              ads_request_id,
+              publisher_id,
+              request_id,
+              ad_unit_id,
+              ad_instance_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              reasons,
+              created_at
+            FROM ad_decision_ads
+            WHERE ads_request_id = $1
+            ORDER BY created_at ASC
+          `,
+          [adsRequestId],
+        );
+
+        const impressionsRes = await db.query(
+          `
+            SELECT
+              impression_id,
+              event_time,
+              timestamp_ms,
+              viewability_ms,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              created_at
+            FROM ad_impressions
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        const clicksRes = await db.query(
+          `
+            SELECT
+              click_id,
+              token_id,
+              impression_id,
+              event_time,
+              timestamp_ms,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              created_at
+            FROM ad_clicks
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        const conversionsRes = await db.query(
+          `
+            SELECT
+              conversion_id,
+              click_id,
+              event_time,
+              timestamp_ms,
+              value,
+              currency,
+              ad_unit_id,
+              ads_request_id,
+              ad_instance_id,
+              publisher_id,
+              advertiser_id,
+              campaign_id::text AS campaign_id,
+              creative_id,
+              metadata,
+              created_at
+            FROM ad_conversions
+            WHERE ads_request_id = $1
+            ORDER BY event_time ASC
+          `,
+          [adsRequestId],
+        );
+
+        return reply.send({
+          requestId,
+          adsRequestId,
+          decision: decision
+            ? {
+                id: decision.id,
+                requestId: decision.request_id,
+                publisherId: decision.publisher_id,
+                tier: decision.tier,
+                country: decision.country,
+                surface: decision.surface,
+                query: decision.query,
+                adUnitId: decision.ad_unit_id,
+                returnedAds: decision.returned_ads,
+                noFillReason: (decision.no_fill_reason as string | null) ?? null,
+                decisionReasonCodes: toStringArray(decision.decision_reason_codes as unknown),
+                queryPolicy:
+                  decision.query_policy_allowed === null || decision.query_policy_allowed === undefined
+                    ? null
+                    : {
+                        allowed: Boolean(decision.query_policy_allowed),
+                        reasonCodes: toStringArray(decision.query_policy_reason_codes as unknown),
+                      },
+                createdAt: (decision.created_at as Date).toISOString(),
+              }
+            : null,
+          servedAds: servedAdsRes.rows.map((r) => ({
+            id: r.id as string,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            requestId: (r.request_id as string | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            reasons: (r.reasons as unknown) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          impressions: impressionsRes.rows.map((r) => ({
+            impressionId: r.impression_id as string,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            viewabilityMs: (r.viewability_ms as number | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          clicks: clicksRes.rows.map((r) => ({
+            clickId: r.click_id as string,
+            tokenId: (r.token_id as string | null) ?? null,
+            impressionId: (r.impression_id as string | null) ?? null,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+          conversions: conversionsRes.rows.map((r) => ({
+            conversionId: r.conversion_id as string,
+            clickId: (r.click_id as string | null) ?? null,
+            eventTime: (r.event_time as Date).toISOString(),
+            timestampMs: Number(r.timestamp_ms),
+            value: (r.value as number | null) ?? null,
+            currency: (r.currency as string | null) ?? null,
+            adUnitId: (r.ad_unit_id as string | null) ?? null,
+            adsRequestId: (r.ads_request_id as string | null) ?? null,
+            adInstanceId: (r.ad_instance_id as string | null) ?? null,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            advertiserId: (r.advertiser_id as string | null) ?? null,
+            campaignId: (r.campaign_id as string | null) ?? null,
+            creativeId: (r.creative_id as string | null) ?? null,
+            metadata: (r.metadata as unknown) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+          })),
+        });
       });
     },
     { prefix: "/v1/admin" },

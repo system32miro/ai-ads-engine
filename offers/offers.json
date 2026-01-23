@@ -1,0 +1,25 @@
+[
+  {
+    "offerId": "devbook_1",
+    "advertiserId": "acme_offers",
+    "advertiserName": "Acme Laptops",
+    "advertiserUrl": "https://example.com",
+    "title": "Acme DevBook — Laptop para programadores",
+    "body": "Leve, rápido e com bateria para o dia todo. Ideal para coding.",
+    "targetUrl": "https://example.com/devbook?ref=ai-ads-engine",
+    "imageUrl": "https://picsum.photos/seed/devbook-offer/256/256",
+    "keywords": ["laptop", "notebook", "coding", "developer", "dev"]
+  },
+  {
+    "offerId": "host_1",
+    "advertiserId": "cloudnine_offers",
+    "advertiserName": "CloudNine",
+    "advertiserUrl": "https://example.org",
+    "title": "Deploy em minutos — hosting para apps",
+    "body": "CI/CD, preview deployments e observabilidade integrada.",
+    "targetUrl": "https://example.org/deploy?ref=ai-ads-engine",
+    "imageUrl": "https://picsum.photos/seed/cloudnine-offer/256/256",
+    "keywords": ["deploy", "hosting", "server", "api", "devops", "ci", "cd"]
+  }
+]
+
