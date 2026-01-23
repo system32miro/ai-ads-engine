@@ -7,6 +7,9 @@ const DEFAULT_BASE_URL = "http://localhost:8787";
 
 export function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
+  const [publisherApiKey, setPublisherApiKey] = useState(
+    (import.meta as any).env?.VITE_PUBLISHER_API_KEY ?? "",
+  );
   const [stableIdHash, setStableIdHash] = useState("demo-user-7");
   const [tier, setTier] = useState<"free" | "go" | "plus">("free");
   const [country, setCountry] = useState("US");
@@ -16,7 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const client = useMemo(() => new AdsClient({ baseUrl }), [baseUrl]);
+  const client = useMemo(() => new AdsClient({ baseUrl, publisherApiKey }), [baseUrl, publisherApiKey]);
 
   async function decide() {
     setLoading(true);
@@ -65,6 +68,16 @@ export function App() {
           alignItems: "end",
         }}
       >
+        <label style={{ display: "grid", gap: 6 }}>
+          <span style={{ fontSize: 12, color: "#6b7280" }}>Publisher API key</span>
+          <input
+            value={publisherApiKey}
+            onChange={(e) => setPublisherApiKey(e.target.value)}
+            placeholder="pub_…"
+            style={{ padding: 10, borderRadius: 10, border: "1px solid #e5e7eb" }}
+          />
+        </label>
+
         <label style={{ display: "grid", gap: 6 }}>
           <span style={{ fontSize: 12, color: "#6b7280" }}>Stable ID (hash)</span>
           <input

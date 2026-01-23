@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import type { AdsApiConfig } from "./config.js";
 import type { DbPool } from "./db.js";
 import { getAdminKeyFromHeaders } from "./auth.js";
+import crypto from "node:crypto";
+import { hashApiKey } from "./publishers.js";
 
 export type AdminDeps = {
   config: AdsApiConfig;
@@ -28,6 +30,14 @@ function optionalString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length ? trimmed : null;
+}
+
+function optionalNullableString(body: Record<string, unknown>, field: string): string | null | undefined {
+  // undefined: not provided; null: explicitly null; string: non-empty trimmed.
+  if (!Object.prototype.hasOwnProperty.call(body, field)) return undefined;
+  const v = body[field];
+  if (v === null) return null;
+  return optionalString(v);
 }
 
 function optionalStringArray(value: unknown): string[] | null {
@@ -271,6 +281,130 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
         };
       });
 
+      // Publishers (tenancy)
+      admin.get("/publishers", async () => {
+        const res = await db.query(
+          `SELECT id, name, created_at, updated_at FROM publishers ORDER BY created_at DESC`,
+        );
+        return {
+          publishers: res.rows.map((r) => ({
+            id: r.id as string,
+            name: r.name as string,
+            createdAt: (r.created_at as Date).toISOString(),
+            updatedAt: (r.updated_at as Date).toISOString(),
+          })),
+        };
+      });
+
+      admin.post("/publishers", async (req, reply) => {
+        try {
+          const body = requireObject(req.body);
+          const id = requireString(body["id"], "id");
+          const name = requireString(body["name"], "name");
+          const res = await db.query(
+            `
+              INSERT INTO publishers (id, name)
+              VALUES ($1, $2)
+              ON CONFLICT (id) DO NOTHING
+              RETURNING id
+            `,
+            [id, name],
+          );
+          if (res.rowCount === 0) return reply.status(409).send({ error: "already_exists" });
+          return reply.status(201).send({ id });
+        } catch (err) {
+          return reply.status(400).send({ error: "invalid_request", message: String(err) });
+        }
+      });
+
+      admin.get("/publishers/:id/keys", async (req, reply) => {
+        const params = req.params as { id?: string };
+        const publisherId = params.id;
+        if (!publisherId) return reply.status(400).send({ error: "invalid_request" });
+        const res = await db.query(
+          `
+            SELECT id::text, name, scopes, last_used_at, created_at, revoked_at
+            FROM publisher_api_keys
+            WHERE publisher_id = $1
+            ORDER BY created_at DESC
+          `,
+          [publisherId],
+        );
+        return {
+          keys: res.rows.map((r) => ({
+            id: r.id as string,
+            name: r.name as string,
+            scopes: (r.scopes as string[] | null) ?? [],
+            lastUsedAt: (r.last_used_at as Date | null)?.toISOString() ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+            revokedAt: (r.revoked_at as Date | null)?.toISOString() ?? null,
+          })),
+        };
+      });
+
+      admin.post("/publishers/:id/keys", async (req, reply) => {
+        try {
+          const params = req.params as { id?: string };
+          const publisherId = requireString(params.id, "id");
+          const body = requireObject(req.body ?? {});
+          const name = optionalString(body["name"]) ?? "default";
+          const scopes = optionalStringArray(body["scopes"]) ?? ["ads:decide"];
+
+          const apiKey = `pub_${crypto.randomBytes(24).toString("base64url")}`;
+          const keyHash = hashApiKey(apiKey);
+
+          const res = await db.query<{ id: string }>(
+            `
+              INSERT INTO publisher_api_keys (publisher_id, name, key_hash, scopes)
+              VALUES ($1, $2, $3, $4::text[])
+              RETURNING id::text
+            `,
+            [publisherId, name, keyHash, scopes],
+          );
+
+          return reply.status(201).send({ id: res.rows[0]?.id, apiKey });
+        } catch (err) {
+          return reply.status(400).send({ error: "invalid_request", message: String(err) });
+        }
+      });
+
+      admin.post("/publishers/:id/keys/:keyId/revoke", async (req, reply) => {
+        const params = req.params as { id?: string; keyId?: string };
+        const publisherId = requireString(params.id, "id");
+        const keyId = requireString(params.keyId, "keyId");
+        const res = await db.query(
+          `
+            UPDATE publisher_api_keys
+            SET revoked_at = COALESCE(revoked_at, now())
+            WHERE publisher_id = $1 AND id = $2::uuid
+            RETURNING id::text, revoked_at
+          `,
+          [publisherId, keyId],
+        );
+        if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
+        return reply.send({
+          id: res.rows[0]?.id as string,
+          revokedAt: (res.rows[0]?.revoked_at as Date).toISOString(),
+        });
+      });
+
+      admin.post("/publishers/:id/keys/:keyId/unrevoke", async (req, reply) => {
+        const params = req.params as { id?: string; keyId?: string };
+        const publisherId = requireString(params.id, "id");
+        const keyId = requireString(params.keyId, "keyId");
+        const res = await db.query(
+          `
+            UPDATE publisher_api_keys
+            SET revoked_at = NULL
+            WHERE publisher_id = $1 AND id = $2::uuid
+            RETURNING id::text
+          `,
+          [publisherId, keyId],
+        );
+        if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
+        return reply.send({ id: res.rows[0]?.id as string });
+      });
+
       // Advertisers
       admin.get("/advertisers", async () => {
         const res = await db.query(
@@ -295,15 +429,16 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const name = requireString(body["name"], "name");
           const url = optionalString(body["url"]);
           const faviconUrl = optionalString(body["faviconUrl"]);
+          const publisherId = optionalNullableString(body, "publisherId");
 
           const res = await db.query(
             `
-              INSERT INTO advertisers (id, name, url, favicon_url)
-              VALUES ($1, $2, $3, $4)
+              INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
+              VALUES ($1, $2, $3, $4, $5)
               ON CONFLICT (id) DO NOTHING
               RETURNING id
             `,
-            [id, name, url, faviconUrl],
+            [id, name, url, faviconUrl, publisherId === undefined ? "demo" : publisherId],
           );
           if (res.rowCount === 0) return reply.status(409).send({ error: "already_exists" });
           return reply.status(201).send({ id });
@@ -320,15 +455,21 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const name = requireString(body["name"], "name");
           const url = optionalString(body["url"]);
           const faviconUrl = optionalString(body["faviconUrl"]);
+          const publisherId = optionalNullableString(body, "publisherId");
 
           const res = await db.query(
             `
               UPDATE advertisers
-              SET name = $2, url = $3, favicon_url = $4, updated_at = now()
+              SET
+                name = $2,
+                url = $3,
+                favicon_url = $4,
+                publisher_id = COALESCE($5::text, publisher_id),
+                updated_at = now()
               WHERE id = $1
               RETURNING id
             `,
-            [id, name, url, faviconUrl],
+            [id, name, url, faviconUrl, publisherId === undefined ? null : publisherId],
           );
           if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
           return reply.send({ id });
@@ -394,18 +535,32 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const allowedCountries = optionalStringArray(body["allowedCountries"]);
           const dailyBudgetMicros = optionalBigInt(body["dailyBudgetMicros"]);
           const totalBudgetMicros = optionalBigInt(body["totalBudgetMicros"]);
+          const publisherIdExplicit = optionalNullableString(body, "publisherId");
+
+          const advRes = await db.query<{ publisher_id: string | null }>(
+            `SELECT publisher_id FROM advertisers WHERE id = $1`,
+            [advertiserId],
+          );
+          const advertiserPublisherId = advRes.rows[0]?.publisher_id ?? null;
+          const publisherId =
+            source === "network"
+              ? null
+              : publisherIdExplicit === undefined
+                ? advertiserPublisherId ?? "demo"
+                : publisherIdExplicit ?? advertiserPublisherId ?? "demo";
 
           const res = await db.query<{ id: string }>(
             `
               INSERT INTO campaigns (
-                advertiser_id, name, source, status, priority, start_at, end_at, allowed_countries,
+                advertiser_id, publisher_id, name, source, status, priority, start_at, end_at, allowed_countries,
                 daily_budget_micros, total_budget_micros
               )
-              VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8::text[], $9::bigint, $10::bigint)
+              VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8::timestamptz, $9::text[], $10::bigint, $11::bigint)
               RETURNING id::text
             `,
             [
               advertiserId,
+              publisherId,
               name,
               source,
               status,
@@ -440,21 +595,35 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const allowedCountries = optionalStringArray(body["allowedCountries"]);
           const dailyBudgetMicros = optionalBigInt(body["dailyBudgetMicros"]);
           const totalBudgetMicros = optionalBigInt(body["totalBudgetMicros"]);
+          const publisherIdExplicit = optionalNullableString(body, "publisherId");
+
+          const advRes = await db.query<{ publisher_id: string | null }>(
+            `SELECT publisher_id FROM advertisers WHERE id = $1`,
+            [advertiserId],
+          );
+          const advertiserPublisherId = advRes.rows[0]?.publisher_id ?? null;
+          const publisherId =
+            source === "network"
+              ? null
+              : publisherIdExplicit === undefined
+                ? advertiserPublisherId ?? "demo"
+                : publisherIdExplicit ?? advertiserPublisherId ?? "demo";
 
           const res = await db.query(
             `
               UPDATE campaigns
               SET
                 advertiser_id = $2,
-                name = $3,
-                source = $4,
-                status = $5,
-                priority = $6,
-                start_at = $7::timestamptz,
-                end_at = $8::timestamptz,
-                allowed_countries = $9::text[],
-                daily_budget_micros = $10::bigint,
-                total_budget_micros = $11::bigint,
+                publisher_id = $3,
+                name = $4,
+                source = $5,
+                status = $6,
+                priority = $7,
+                start_at = $8::timestamptz,
+                end_at = $9::timestamptz,
+                allowed_countries = $10::text[],
+                daily_budget_micros = $11::bigint,
+                total_budget_micros = $12::bigint,
                 updated_at = now()
               WHERE id = $1::uuid
               RETURNING id
@@ -462,6 +631,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
             [
               id,
               advertiserId,
+              publisherId,
               name,
               source,
               status,
@@ -542,13 +712,19 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const targetUrl = requireString(body["targetUrl"], "targetUrl");
           const keywords = optionalStringArray(body["keywords"]) ?? [];
 
+          const campRes = await db.query<{ publisher_id: string | null }>(
+            `SELECT publisher_id FROM campaigns WHERE id = $1::uuid`,
+            [campaignId],
+          );
+          const publisherId = campRes.rows[0]?.publisher_id ?? null;
+
           const res = await db.query(
             `
               INSERT INTO creatives (
-                id, campaign_id, advertiser_id, status,
+                id, campaign_id, advertiser_id, publisher_id, status,
                 company_name, title, body, image_url, favicon_url, target_url, keywords
               )
-              VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[])
+              VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[])
               ON CONFLICT (id) DO NOTHING
               RETURNING id
             `,
@@ -556,6 +732,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
               id,
               campaignId,
               advertiserId,
+              publisherId,
               status,
               companyName,
               title,
@@ -589,20 +766,27 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
           const targetUrl = requireString(body["targetUrl"], "targetUrl");
           const keywords = optionalStringArray(body["keywords"]) ?? [];
 
+          const campRes = await db.query<{ publisher_id: string | null }>(
+            `SELECT publisher_id FROM campaigns WHERE id = $1::uuid`,
+            [campaignId],
+          );
+          const publisherId = campRes.rows[0]?.publisher_id ?? null;
+
           const res = await db.query(
             `
               UPDATE creatives
               SET
                 campaign_id = $2::uuid,
                 advertiser_id = $3,
-                status = $4,
-                company_name = $5,
-                title = $6,
-                body = $7,
-                image_url = $8,
-                favicon_url = $9,
-                target_url = $10,
-                keywords = $11::text[],
+                publisher_id = $4,
+                status = $5,
+                company_name = $6,
+                title = $7,
+                body = $8,
+                image_url = $9,
+                favicon_url = $10,
+                target_url = $11,
+                keywords = $12::text[],
                 updated_at = now()
               WHERE id = $1
               RETURNING id
@@ -611,6 +795,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
               id,
               campaignId,
               advertiserId,
+              publisherId,
               status,
               companyName,
               title,

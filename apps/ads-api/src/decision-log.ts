@@ -3,6 +3,7 @@ import type { DbPool } from "./db.js";
 
 export async function logDecision(
   db: DbPool,
+  publisherId: string,
   input: DecideAdsRequest,
   output: DecideAdsResponse,
 ): Promise<void> {
@@ -15,6 +16,7 @@ export async function logDecision(
       INSERT INTO ad_decisions (
         request_id,
         ads_request_id,
+        publisher_id,
         stable_id_hash,
         tier,
         country,
@@ -23,11 +25,12 @@ export async function logDecision(
         ad_unit_id,
         returned_ads
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     `,
     [
       input.requestId,
       adsRequestId,
+      publisherId,
       trackingAllowed ? input.user.stableIdHash : null,
       input.user.tier,
       input.user.geo?.country ?? null,

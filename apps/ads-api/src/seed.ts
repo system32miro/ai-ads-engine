@@ -1,4 +1,9 @@
 import type { DbPool } from "./db.js";
+import crypto from "node:crypto";
+
+function hashApiKey(apiKey: string): string {
+  return crypto.createHash("sha256").update(apiKey).digest("base64url");
+}
 
 type SeedAdvertiser = {
   id: string;
@@ -40,6 +45,23 @@ const SEED_ADVERTISERS: SeedAdvertiser[] = [
   },
 ];
 
+// Network advertiser available to all publishers via network campaigns.
+const NETWORK_ADVERTISER: SeedAdvertiser = {
+  id: "testco",
+  name: "TestCo",
+  url: "https://example.com",
+};
+
+const NETWORK_CREATIVE: SeedCreative = {
+  id: "testco_laptop_1",
+  advertiserId: "testco",
+  companyName: "TestCo",
+  title: "TestCo Laptop — built for devs",
+  body: "Fast, light, battery all day.",
+  targetUrl: "https://example.com/testco",
+  keywords: ["laptop", "notebook", "coding", "dev", "developer"],
+};
+
 const SEED_CREATIVES: SeedCreative[] = [
   {
     id: "acme_laptop_1",
@@ -79,6 +101,34 @@ const SEED_CREATIVES: SeedCreative[] = [
 export async function seedIfEmpty(db: DbPool): Promise<void> {
   const client = await db.connect();
   try {
+    // Ensure the demo publisher exists for local/dev.
+    await client.query(
+      `
+        INSERT INTO publishers (id, name)
+        VALUES ('demo', 'Demo Publisher')
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          updated_at = now()
+      `,
+    );
+
+    const demoPublisherKey = process.env["DEMO_PUBLISHER_API_KEY"];
+    if (demoPublisherKey && demoPublisherKey.trim().length) {
+      const keyHash = hashApiKey(demoPublisherKey.trim());
+      await client.query(
+        `
+          INSERT INTO publisher_api_keys (publisher_id, name, key_hash, scopes)
+          VALUES ('demo', 'demo', $1, ARRAY['ads:decide'])
+          ON CONFLICT (key_hash) DO UPDATE SET
+            publisher_id = EXCLUDED.publisher_id,
+            name = EXCLUDED.name,
+            scopes = EXCLUDED.scopes,
+            revoked_at = NULL
+        `,
+        [keyHash],
+      );
+    }
+
     const creativesCount = await client.query<{ count: string }>(
       "SELECT COUNT(*)::text AS count FROM creatives",
     );
@@ -90,12 +140,13 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
       for (const adv of SEED_ADVERTISERS) {
         await client.query(
           `
-            INSERT INTO advertisers (id, name, url, favicon_url)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
+            VALUES ($1, $2, $3, $4, 'demo')
             ON CONFLICT (id) DO UPDATE SET
               name = EXCLUDED.name,
               url = EXCLUDED.url,
               favicon_url = EXCLUDED.favicon_url,
+              publisher_id = EXCLUDED.publisher_id,
               updated_at = now()
           `,
           [adv.id, adv.name, adv.url, adv.faviconUrl ?? null],
@@ -106,8 +157,8 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
       for (const adv of SEED_ADVERTISERS) {
         const res = await client.query<{ id: string }>(
           `
-            INSERT INTO campaigns (advertiser_id, name, source, status, priority)
-            VALUES ($1, $2, 'direct', 'active', 10)
+            INSERT INTO campaigns (advertiser_id, publisher_id, name, source, status, priority)
+            VALUES ($1, 'demo', $2, 'direct', 'active', 10)
             RETURNING id::text
           `,
           [adv.id, `${adv.name} — Default`],
@@ -122,13 +173,14 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
         await client.query(
           `
             INSERT INTO creatives (
-              id, campaign_id, advertiser_id, status,
+              id, campaign_id, advertiser_id, publisher_id, status,
               company_name, title, body, image_url, favicon_url, target_url, keywords
             )
-            VALUES ($1, $2::uuid, $3, 'active', $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2::uuid, $3, 'demo', 'active', $4, $5, $6, $7, $8, $9, $10)
             ON CONFLICT (id) DO UPDATE SET
               campaign_id = EXCLUDED.campaign_id,
               advertiser_id = EXCLUDED.advertiser_id,
+              publisher_id = EXCLUDED.publisher_id,
               status = EXCLUDED.status,
               company_name = EXCLUDED.company_name,
               title = EXCLUDED.title,
@@ -150,6 +202,62 @@ export async function seedIfEmpty(db: DbPool): Promise<void> {
             creative.faviconUrl ?? null,
             creative.targetUrl,
             creative.keywords,
+          ],
+        );
+      }
+
+      // Seed a network advertiser and campaign (available to any publisher).
+      await client.query(
+        `
+          INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
+          VALUES ($1, $2, $3, NULL, NULL)
+          ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            url = EXCLUDED.url,
+            updated_at = now()
+        `,
+        [NETWORK_ADVERTISER.id, NETWORK_ADVERTISER.name, NETWORK_ADVERTISER.url],
+      );
+
+      const networkCampaignRes = await client.query<{ id: string }>(
+        `
+          INSERT INTO campaigns (advertiser_id, publisher_id, name, source, status, priority)
+          VALUES ($1, NULL, $2, 'network', 'active', 50)
+          RETURNING id::text
+        `,
+        [NETWORK_ADVERTISER.id, `${NETWORK_ADVERTISER.name} — Network`],
+      );
+      const networkCampaignId = networkCampaignRes.rows[0]?.id;
+
+      if (networkCampaignId) {
+        await client.query(
+          `
+            INSERT INTO creatives (
+              id, campaign_id, advertiser_id, publisher_id, status,
+              company_name, title, body, image_url, favicon_url, target_url, keywords
+            )
+            VALUES ($1, $2::uuid, $3, NULL, 'active', $4, $5, $6, NULL, NULL, $7, $8)
+            ON CONFLICT (id) DO UPDATE SET
+              campaign_id = EXCLUDED.campaign_id,
+              advertiser_id = EXCLUDED.advertiser_id,
+              publisher_id = EXCLUDED.publisher_id,
+              status = EXCLUDED.status,
+              company_name = EXCLUDED.company_name,
+              title = EXCLUDED.title,
+              body = EXCLUDED.body,
+              target_url = EXCLUDED.target_url,
+              keywords = EXCLUDED.keywords,
+              updated_at = now()
+          `,
+          [
+            NETWORK_CREATIVE.id,
+            networkCampaignId,
+            NETWORK_CREATIVE.advertiserId,
+            NETWORK_CREATIVE.companyName,
+            NETWORK_CREATIVE.title,
+            NETWORK_CREATIVE.body ?? null,
+            NETWORK_CREATIVE.targetUrl,
+            NETWORK_CREATIVE.keywords,
           ],
         );
       }

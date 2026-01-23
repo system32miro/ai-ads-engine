@@ -21,6 +21,7 @@ export type InventoryCreative = {
 };
 
 export type SearchInventoryInput = {
+  publisherId: string;
   query: string;
   country?: string;
   maxAds: number;
@@ -128,6 +129,10 @@ export async function searchInventory(db: DbPool, input: SearchInventoryInput): 
         WHERE
           cr.status = 'active'
           AND c.status = 'active'
+          AND (
+            (c.source = 'direct' AND c.publisher_id = $5::text)
+            OR (c.source = 'network' AND c.publisher_id IS NULL)
+          )
           AND (c.start_at IS NULL OR c.start_at <= $2::timestamptz)
           AND (c.end_at IS NULL OR c.end_at >= $2::timestamptz)
           AND (
@@ -142,7 +147,7 @@ export async function searchInventory(db: DbPool, input: SearchInventoryInput): 
           ts_rank(cr.search_tsv, q.tsq) DESC
         LIMIT $4::int
       `,
-      [q, nowIso, input.country ?? null, input.maxAds],
+      [q, nowIso, input.country ?? null, input.maxAds, input.publisherId],
     );
 
     return res.rows.map((r) => ({

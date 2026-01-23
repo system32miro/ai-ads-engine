@@ -202,4 +202,100 @@ export const migrations: Migration[] = [
       ADD COLUMN IF NOT EXISTS metadata JSONB;
     `,
   },
+  {
+    id: 5,
+    name: "publishers_tenancy",
+    sql: `
+      CREATE TABLE IF NOT EXISTS publishers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+
+      CREATE TABLE IF NOT EXISTS publisher_api_keys (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        publisher_id TEXT NOT NULL REFERENCES publishers(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT 'default',
+        key_hash TEXT NOT NULL UNIQUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        revoked_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS publisher_api_keys_publisher_id_idx ON publisher_api_keys(publisher_id);
+      CREATE INDEX IF NOT EXISTS publisher_api_keys_revoked_at_idx ON publisher_api_keys(revoked_at);
+
+      -- Default demo publisher for local/dev usage.
+      INSERT INTO publishers (id, name)
+      VALUES ('demo', 'Demo Publisher')
+      ON CONFLICT (id) DO UPDATE SET
+        name = EXCLUDED.name,
+        updated_at = now();
+
+      ALTER TABLE advertisers
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS advertisers_publisher_id_idx ON advertisers(publisher_id);
+
+      ALTER TABLE campaigns
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS campaigns_publisher_id_idx ON campaigns(publisher_id);
+
+      -- Backfill existing "direct" campaigns to demo publisher so legacy seed data keeps working.
+      UPDATE campaigns
+      SET publisher_id = 'demo'
+      WHERE publisher_id IS NULL AND source = 'direct';
+
+      -- Keep advertisers aligned with their direct campaigns (best-effort backfill).
+      UPDATE advertisers a
+      SET publisher_id = c.publisher_id
+      FROM campaigns c
+      WHERE c.advertiser_id = a.id
+        AND c.source = 'direct'
+        AND a.publisher_id IS NULL;
+
+      ALTER TABLE creatives
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS creatives_publisher_id_idx ON creatives(publisher_id);
+
+      -- Backfill creatives publisher_id from campaigns.
+      UPDATE creatives cr
+      SET publisher_id = c.publisher_id
+      FROM campaigns c
+      WHERE c.id = cr.campaign_id
+        AND cr.publisher_id IS NULL;
+
+      -- Attribute events/decisions to a publisher.
+      ALTER TABLE ad_decisions
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS ad_decisions_publisher_id_idx ON ad_decisions(publisher_id);
+
+      ALTER TABLE ad_impressions
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS ad_impressions_publisher_id_idx ON ad_impressions(publisher_id);
+
+      ALTER TABLE ad_clicks
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS ad_clicks_publisher_id_idx ON ad_clicks(publisher_id);
+
+      ALTER TABLE ad_conversions
+      ADD COLUMN IF NOT EXISTS publisher_id TEXT REFERENCES publishers(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS ad_conversions_publisher_id_idx ON ad_conversions(publisher_id);
+
+      -- Backfill legacy events to demo publisher.
+      UPDATE ad_decisions SET publisher_id = 'demo' WHERE publisher_id IS NULL;
+      UPDATE ad_impressions SET publisher_id = 'demo' WHERE publisher_id IS NULL;
+      UPDATE ad_clicks SET publisher_id = 'demo' WHERE publisher_id IS NULL;
+      UPDATE ad_conversions SET publisher_id = 'demo' WHERE publisher_id IS NULL;
+    `,
+  },
+  {
+    id: 6,
+    name: "publisher_key_scopes_and_last_used",
+    sql: `
+      ALTER TABLE publisher_api_keys
+      ADD COLUMN IF NOT EXISTS scopes TEXT[] NOT NULL DEFAULT ARRAY['ads:decide'];
+
+      ALTER TABLE publisher_api_keys
+      ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
+    `,
+  },
 ];

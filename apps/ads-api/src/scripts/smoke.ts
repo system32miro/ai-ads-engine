@@ -42,12 +42,36 @@ const app = buildServer({ config, db, redis });
 await app.ready();
 
 try {
+  const publisherApiKey = process.env["DEMO_PUBLISHER_API_KEY"];
+  assert(publisherApiKey && publisherApiKey.trim().length, "Missing DEMO_PUBLISHER_API_KEY for smoke tests");
+
+  // Create a dedicated publisher key and verify revoke stops serving ads.
+  const pubId = `smoke_pub_${crypto.randomBytes(4).toString("hex")}`;
+  const pubRes = await app.inject({
+    method: "POST",
+    url: "/v1/admin/publishers",
+    headers: { "x-admin-api-key": config.adminApiKey },
+    payload: { id: pubId, name: "Smoke Publisher" },
+  });
+  assert(pubRes.statusCode === 201 || pubRes.statusCode === 409, `publisher create failed: ${pubRes.statusCode}`);
+
+  const keyRes = await app.inject({
+    method: "POST",
+    url: `/v1/admin/publishers/${encodeURIComponent(pubId)}/keys`,
+    headers: { "x-admin-api-key": config.adminApiKey },
+    payload: { name: "smoke", scopes: ["ads:decide"] },
+  });
+  assert(keyRes.statusCode === 201, `publisher key create failed: ${keyRes.statusCode}`);
+  const keyJson = JSON.parse(keyRes.payload) as { id?: string; apiKey?: string };
+  assert(keyJson.id && keyJson.apiKey, "expected publisher key id + apiKey");
+
   const stableIdHash = pickEligibleStableId("smoke-user", config.rolloutPercent);
   const requestId = `smoke_req_${crypto.randomUUID()}`;
 
   const decideRes = await app.inject({
     method: "POST",
     url: "/v1/ads/decide",
+    headers: { "x-publisher-api-key": keyJson.apiKey },
     payload: {
       requestId,
       user: { stableIdHash, tier: "free", geo: { country: "US" } },
@@ -161,6 +185,26 @@ try {
     [conversionId],
   );
   assert(convRow.rows[0]?.click_id === tokenId, "expected conversion.click_id to match");
+
+  const revokeRes = await app.inject({
+    method: "POST",
+    url: `/v1/admin/publishers/${encodeURIComponent(pubId)}/keys/${encodeURIComponent(keyJson.id)}/revoke`,
+    headers: { "x-admin-api-key": config.adminApiKey },
+  });
+  assert(revokeRes.statusCode === 200, `revoke failed: ${revokeRes.statusCode}`);
+
+  const decideAfterRevoke = await app.inject({
+    method: "POST",
+    url: "/v1/ads/decide",
+    headers: { "x-publisher-api-key": keyJson.apiKey },
+    payload: {
+      requestId: `smoke_req_revoke_${crypto.randomUUID()}`,
+      user: { stableIdHash, tier: "free", geo: { country: "US" } },
+      context: { query: "best laptop for coding", surface: "search" },
+      placement: { adUnitId: "search_carousel_1", format: "carousel", maxAds: 2 },
+    },
+  });
+  assert(decideAfterRevoke.statusCode === 401, `expected 401 after revoke, got ${decideAfterRevoke.statusCode}`);
 
   console.log("[ads-api] smoke ok");
 } finally {

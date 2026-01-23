@@ -13,18 +13,18 @@ import {
 
 export type AdsClientOptions = {
   baseUrl: string;
-  apiKey?: string;
+  publisherApiKey?: string;
   fetchImpl?: typeof fetch;
 };
 
 export class AdsClient {
   private readonly baseUrl: string;
-  private readonly apiKey?: string;
+  private readonly publisherApiKey?: string;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: AdsClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.apiKey = options.apiKey;
+    this.publisherApiKey = options.publisherApiKey;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -36,7 +36,7 @@ export class AdsClient {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        ...(this.publisherApiKey ? { "x-publisher-api-key": this.publisherApiKey } : {}),
       },
       body: JSON.stringify(parsed),
     });
@@ -56,7 +56,7 @@ export class AdsClient {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
+        ...(this.publisherApiKey ? { "x-publisher-api-key": this.publisherApiKey } : {}),
       },
       body: JSON.stringify(parsed),
     });

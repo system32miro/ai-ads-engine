@@ -45,7 +45,11 @@ export type DecideDeps = {
   redis: RedisClient;
 };
 
-export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Promise<DecideAdsResponse> {
+export async function decideAds(
+  deps: DecideDeps,
+  publisherId: string,
+  input: DecideAdsRequest,
+): Promise<DecideAdsResponse> {
   const { config, db, redis } = deps;
   const trackingAllowed = trackingAllowedFromConsent(input);
   const isTierEligible = input.user.tier === "free" || input.user.tier === "go";
@@ -58,6 +62,7 @@ export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Prom
   if (!isCommercialQuery(input.context.query)) return { bazaar_content: null };
 
   const candidates = await searchInventory(db, {
+    publisherId,
     query: input.context.query,
     country: input.user.geo?.country,
     maxAds: Math.min(50, input.placement.maxAds * 10),
@@ -120,6 +125,7 @@ export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Prom
       const token = await storeAdToken(redis, config.tokenSecret, {
         iat: now,
         exp: now + 60 * 60, // 1h
+        publisherId,
         trackingAllowed,
         stableIdHash: trackingAllowed ? input.user.stableIdHash : undefined,
         adInstanceId,

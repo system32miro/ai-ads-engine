@@ -91,15 +91,19 @@ Consent: when `consent.tracking=false`, the system avoids storing user identifie
 PORT=8787
 HOST=0.0.0.0
 PUBLIC_BASE_URL=http://localhost:8787
+ADS_CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:8788
 ADS_TOKEN_SECRET=change-me        # REQUIRED (use a long random string in prod)
 DATABASE_URL=postgres://ads:ads@localhost:5433/ads
 REDIS_URL=redis://localhost:6379
 ADMIN_API_KEY=dev-admin-key
+DEMO_PUBLISHER_API_KEY=pub_demo-change-me
 ADS_ROLLOUT_PERCENT=10            # Percentage of traffic to show ads
 ADS_ATTRIBUTION_WINDOW_DAYS=7     # Click→conversion attribution window (days)
 ADS_DEFAULT_CPM_MICROS=1000000
 ADS_FREQ_CAP_IMPRESSIONS_PER_DAY=10
 ```
+
+Tenancy: `POST /v1/ads/decide` requires `x-publisher-api-key` (direct inventory is scoped per publisher; `network` is global fallback).
 
 ## Environment Variables (llm-gateway)
 
@@ -107,6 +111,7 @@ ADS_FREQ_CAP_IMPRESSIONS_PER_DAY=10
 GATEWAY_PORT=8788
 GATEWAY_HOST=0.0.0.0
 GATEWAY_PUBLIC_BASE_URL=http://localhost:8788
+GATEWAY_CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:8788
 ADS_API_BASE_URL=http://localhost:8787
 LLM_UPSTREAM_BASE_URL=https://api.openai.com
 LLM_UPSTREAM_TIMEOUT_MS=60000

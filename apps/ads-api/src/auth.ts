@@ -16,3 +16,7 @@ export function getAdminKeyFromHeaders(headers: Record<string, unknown>): string
   return getBearerToken(headers) ?? getHeaderApiKey(headers, "x-admin-api-key");
 }
 
+export function getPublisherKeyFromHeaders(headers: Record<string, unknown>): string | null {
+  // Keep publisher keys separate from admin/gateway bearer tokens.
+  return getHeaderApiKey(headers, "x-publisher-api-key");
+}

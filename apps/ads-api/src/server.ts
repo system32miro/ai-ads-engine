@@ -14,7 +14,7 @@ import {
 } from "@ai-ads-engine/contracts";
 import type { AdsApiConfig } from "./config.js";
 import { registerAdminRoutes } from "./admin.js";
-import { getAdminKeyFromHeaders } from "./auth.js";
+import { getAdminKeyFromHeaders, getPublisherKeyFromHeaders } from "./auth.js";
 import { decideAds } from "./decision.js";
 import { logDecision } from "./decision-log.js";
 import type { DbPool } from "./db.js";
@@ -31,6 +31,36 @@ import type { RedisClient } from "./redis.js";
 import crypto from "node:crypto";
 import { createAdsApiMetrics } from "./metrics.js";
 import { extractOpaqueTokenId, verifyAdToken } from "./token.js";
+import { resolvePublisherAuthFromApiKey } from "./publishers.js";
+import { rateLimit, rateLimitKey } from "./rate-limit.js";
+
+function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileOriginMatchers(origins: string[]): Array<string | RegExp> {
+  const matchers: Array<string | RegExp> = [];
+  for (const o of origins) {
+    if (!o || o === "*") continue;
+    if (o.includes("*")) {
+      matchers.push(new RegExp(`^${escapeRegExp(o).replace(/\\\*/g, ".*")}$`));
+    } else {
+      matchers.push(o);
+    }
+  }
+  return matchers;
+}
+
+function isOriginAllowed(origin: string, matchers: Array<string | RegExp>): boolean {
+  for (const m of matchers) {
+    if (typeof m === "string") {
+      if (origin === m) return true;
+    } else if (m.test(origin)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export type AdsApiDeps = {
   config: AdsApiConfig;
@@ -54,9 +84,26 @@ export function buildServer(deps: AdsApiDeps) {
   const app = Fastify({ logger: true, routerOptions: { maxParamLength: 4096 } });
   const metrics = createAdsApiMetrics();
 
+  const corsMatchers = compileOriginMatchers(config.corsOrigins);
   void app.register(cors, {
-    origin: true,
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true); // server-to-server / curl
+      if (config.corsAllowAll) return cb(null, true);
+      return cb(null, isOriginAllowed(origin, corsMatchers));
+    },
     methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["content-type", "authorization", "x-admin-api-key", "x-publisher-api-key"],
+    exposedHeaders: ["x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"],
+  });
+
+  app.addHook("onSend", async (req, reply, payload) => {
+    // Basic API hardening.
+    if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
+    if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+    if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
+    if (!reply.hasHeader("permissions-policy")) reply.header("permissions-policy", "interest-cohort=()");
+    if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
+    return payload;
   });
 
   app.addHook("onResponse", async (req, reply) => {
@@ -79,11 +126,39 @@ export function buildServer(deps: AdsApiDeps) {
   app.get("/healthz", async () => ({ ok: true }));
 
   app.post("/v1/ads/decide", async (req, reply) => {
+    const publisherKey = getPublisherKeyFromHeaders(req.headers);
+    if (!publisherKey) return reply.status(401).send({ error: "missing_publisher_api_key" });
+    const pubAuth = await resolvePublisherAuthFromApiKey(db, publisherKey);
+    if (!pubAuth) return reply.status(401).send({ error: "invalid_publisher_api_key" });
+    if (!pubAuth.scopes.includes("ads:decide")) {
+      return reply.status(403).send({ error: "forbidden" });
+    }
+    const publisherId = pubAuth.publisherId;
+
+    if (config.rateLimitDecidePerMinute > 0) {
+      const decideRl = await rateLimit(
+        redis,
+        rateLimitKey(["publisher", publisherId, "decide"]),
+        config.rateLimitDecidePerMinute,
+        1,
+      );
+      reply.header("x-ratelimit-limit", String(decideRl.limit));
+      reply.header("x-ratelimit-remaining", String(decideRl.remaining));
+      reply.header("x-ratelimit-reset", String(decideRl.resetAtEpochSeconds));
+      if (!decideRl.allowed) {
+        reply.header(
+          "retry-after",
+          String(Math.max(1, decideRl.resetAtEpochSeconds - Math.floor(Date.now() / 1000))),
+        );
+        return reply.status(429).send({ error: "rate_limited" });
+      }
+    }
+
     const parsed = DecideAdsRequestSchema.safeParse(req.body as DecideAdsRequest);
     if (!parsed.success) {
       return reply.status(400).send({ error: "invalid_request", issues: parsed.error.issues });
     }
-    const out = await decideAds(deps, parsed.data);
+    const out = await decideAds(deps, publisherId, parsed.data);
     const returnedAds = out.bazaar_content?.ads_content?.ads?.length ?? 0;
     metrics.adsDecisionsTotal.inc({
       filled: returnedAds > 0 ? "true" : "false",
@@ -101,7 +176,7 @@ export function buildServer(deps: AdsApiDeps) {
         returnedAds,
       );
     }
-    void logDecision(db, parsed.data, out).catch((err) => {
+    void logDecision(db, publisherId, parsed.data, out).catch((err) => {
       req.log.warn({ err }, "ad_decision_log_failed");
     });
     return reply.send(out);
@@ -124,6 +199,7 @@ export function buildServer(deps: AdsApiDeps) {
       ad_unit_id: string | null;
       ads_request_id: string | null;
       ad_instance_id: string | null;
+      publisher_id: string | null;
       advertiser_id: string | null;
       campaign_id: string | null;
       creative_id: string | null;
@@ -139,6 +215,7 @@ export function buildServer(deps: AdsApiDeps) {
           ad_unit_id,
           ads_request_id,
           ad_instance_id,
+          publisher_id,
           advertiser_id,
           campaign_id::text AS campaign_id,
           creative_id,
@@ -176,6 +253,7 @@ export function buildServer(deps: AdsApiDeps) {
           ad_unit_id,
           ads_request_id,
           ad_instance_id,
+          publisher_id,
           advertiser_id,
           campaign_id,
           creative_id,
@@ -185,7 +263,7 @@ export function buildServer(deps: AdsApiDeps) {
           client_sdk_version,
           metadata
         )
-        VALUES ($1, $2, $3::timestamptz, $4::bigint, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14, $15, $16, $17, $18::jsonb)
+        VALUES ($1, $2, $3::timestamptz, $4::bigint, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14, $15, $16, $17, $18, $19::jsonb)
         ON CONFLICT (conversion_id) DO NOTHING
       `,
       [
@@ -199,6 +277,7 @@ export function buildServer(deps: AdsApiDeps) {
         attributed ? click?.ad_unit_id ?? null : null,
         attributed ? click?.ads_request_id ?? null : null,
         attributed ? click?.ad_instance_id ?? null : null,
+        attributed ? click?.publisher_id ?? null : null,
         attributed ? click?.advertiser_id ?? null : null,
         attributed ? click?.campaign_id ?? null : null,
         attributed ? click?.creative_id ?? null : null,
@@ -221,6 +300,27 @@ export function buildServer(deps: AdsApiDeps) {
     const parsed = IngestEventsRequestSchema.safeParse(req.body as IngestEventsRequest);
     if (!parsed.success) {
       return reply.status(400).send({ error: "invalid_request", issues: parsed.error.issues });
+    }
+
+    if (config.rateLimitEventsPerMinute > 0) {
+      const eventsIncrement = Math.max(1, Math.min(100, parsed.data.events.length));
+      const ip = (req.ip || "unknown").replace(/[^a-zA-Z0-9:._-]/g, "_");
+      const eventsRl = await rateLimit(
+        redis,
+        rateLimitKey(["ip", ip, "events"]),
+        config.rateLimitEventsPerMinute,
+        eventsIncrement,
+      );
+      reply.header("x-ratelimit-limit", String(eventsRl.limit));
+      reply.header("x-ratelimit-remaining", String(eventsRl.remaining));
+      reply.header("x-ratelimit-reset", String(eventsRl.resetAtEpochSeconds));
+      if (!eventsRl.allowed) {
+        reply.header(
+          "retry-after",
+          String(Math.max(1, eventsRl.resetAtEpochSeconds - Math.floor(Date.now() / 1000))),
+        );
+        return reply.status(429).send({ error: "rate_limited" });
+      }
     }
 
     let accepted = 0;
@@ -247,6 +347,7 @@ export function buildServer(deps: AdsApiDeps) {
               ad_unit_id,
               ads_request_id,
               ad_instance_id,
+              publisher_id,
               advertiser_id,
               campaign_id,
               creative_id,
@@ -255,7 +356,7 @@ export function buildServer(deps: AdsApiDeps) {
               client_app_version,
               client_sdk_version
             )
-            VALUES ($1, $2::timestamptz, $3::bigint, $4::int, $5, $6, $7, $8, $9, $10::uuid, $11, $12, $13, $14, $15)
+            VALUES ($1, $2::timestamptz, $3::bigint, $4::int, $5, $6, $7, $8, $9, $10, $11::uuid, $12, $13, $14, $15, $16)
             ON CONFLICT (impression_id) DO NOTHING
           `,
           [
@@ -267,6 +368,7 @@ export function buildServer(deps: AdsApiDeps) {
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
+            claims.publisherId ?? "demo",
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
@@ -325,6 +427,7 @@ export function buildServer(deps: AdsApiDeps) {
               ad_unit_id,
               ads_request_id,
               ad_instance_id,
+              publisher_id,
               advertiser_id,
               campaign_id,
               creative_id,
@@ -333,7 +436,7 @@ export function buildServer(deps: AdsApiDeps) {
               client_app_version,
               client_sdk_version
             )
-            VALUES ($1, $2, $3, $4::timestamptz, $5::bigint, $6, $7, $8, $9, $10, $11::uuid, $12, $13, $14, $15, $16)
+            VALUES ($1, $2, $3, $4::timestamptz, $5::bigint, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14, $15, $16, $17)
             ON CONFLICT (click_id) DO UPDATE
             SET
               token_id = COALESCE(ad_clicks.token_id, EXCLUDED.token_id),
@@ -360,6 +463,7 @@ export function buildServer(deps: AdsApiDeps) {
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
+            claims.publisherId ?? "demo",
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
@@ -395,6 +499,7 @@ export function buildServer(deps: AdsApiDeps) {
               ad_unit_id,
               ads_request_id,
               ad_instance_id,
+              publisher_id,
               advertiser_id,
               campaign_id,
               creative_id,
@@ -403,7 +508,7 @@ export function buildServer(deps: AdsApiDeps) {
               client_app_version,
               client_sdk_version
             )
-            VALUES ($1, $2, $3::timestamptz, $4::bigint, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14, $15, $16, $17)
+            VALUES ($1, $2, $3::timestamptz, $4::bigint, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14, $15, $16, $17, $18)
             ON CONFLICT (conversion_id) DO NOTHING
           `,
           [
@@ -417,6 +522,7 @@ export function buildServer(deps: AdsApiDeps) {
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
+            claims.publisherId ?? "demo",
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
@@ -447,6 +553,26 @@ export function buildServer(deps: AdsApiDeps) {
   });
 
   app.get("/r/:token", async (req, reply) => {
+    if (config.rateLimitRedirectPerMinute > 0) {
+      const ip = (req.ip || "unknown").replace(/[^a-zA-Z0-9:._-]/g, "_");
+      const redirectRl = await rateLimit(
+        redis,
+        rateLimitKey(["ip", ip, "redirect"]),
+        config.rateLimitRedirectPerMinute,
+        1,
+      );
+      reply.header("x-ratelimit-limit", String(redirectRl.limit));
+      reply.header("x-ratelimit-remaining", String(redirectRl.remaining));
+      reply.header("x-ratelimit-reset", String(redirectRl.resetAtEpochSeconds));
+      if (!redirectRl.allowed) {
+        reply.header(
+          "retry-after",
+          String(Math.max(1, redirectRl.resetAtEpochSeconds - Math.floor(Date.now() / 1000))),
+        );
+        return reply.status(429).send({ error: "rate_limited" });
+      }
+    }
+
     const token = (req.params as { token: string }).token;
     const claims = await verifyAdToken(redis, config.tokenSecret, token);
     if (!claims) return reply.status(400).send({ error: "invalid_token" });
@@ -472,6 +598,7 @@ export function buildServer(deps: AdsApiDeps) {
             ad_unit_id,
             ads_request_id,
             ad_instance_id,
+            publisher_id,
             advertiser_id,
             campaign_id,
             creative_id,
@@ -480,7 +607,7 @@ export function buildServer(deps: AdsApiDeps) {
             client_app_version,
             client_sdk_version
           )
-          VALUES ($1, $2, $3, $4::timestamptz, $5::bigint, $6, $7, $8, $9, $10, $11::uuid, $12, $13, $14, $15, $16)
+          VALUES ($1, $2, $3, $4::timestamptz, $5::bigint, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14, $15, $16, $17)
           ON CONFLICT (click_id) DO UPDATE
           SET
             event_time = EXCLUDED.event_time,
@@ -504,6 +631,7 @@ export function buildServer(deps: AdsApiDeps) {
           claims.adUnitId ?? null,
           claims.adsRequestId ?? null,
           claims.adInstanceId ?? null,
+          claims.publisherId ?? "demo",
           claims.advertiserId ?? null,
           claims.campaignId ?? null,
           claims.creativeId ?? null,

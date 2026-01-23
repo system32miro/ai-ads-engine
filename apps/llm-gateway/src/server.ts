@@ -7,22 +7,90 @@ import { callUpstream } from "./upstream.js";
 import { buildDecideRequest, fetchBazaarContent, shouldInjectAds } from "./ads.js";
 import { pipeOpenAiSseWithFinalChunk } from "./stream.js";
 import { randomId } from "./ids.js";
+import type { RedisClient } from "./redis.js";
+import { gatewayRateLimitKey, rateLimit, rateLimitScopeFromRequest } from "./rate-limit.js";
+
+function escapeRegExp(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileOriginMatchers(origins: string[]): Array<string | RegExp> {
+  const matchers: Array<string | RegExp> = [];
+  for (const o of origins) {
+    if (!o || o === "*") continue;
+    if (o.includes("*")) {
+      matchers.push(new RegExp(`^${escapeRegExp(o).replace(/\\\*/g, ".*")}$`));
+    } else {
+      matchers.push(o);
+    }
+  }
+  return matchers;
+}
+
+function isOriginAllowed(origin: string, matchers: Array<string | RegExp>): boolean {
+  for (const m of matchers) {
+    if (typeof m === "string") {
+      if (origin === m) return true;
+    } else if (m.test(origin)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export type GatewayDeps = {
   config: GatewayConfig;
+  redis: RedisClient;
 };
 
 export function buildGatewayServer(deps: GatewayDeps) {
-  const { config } = deps;
+  const { config, redis } = deps;
   const app = Fastify({ logger: true });
 
-  void app.register(cors, { origin: true, methods: ["GET", "POST", "OPTIONS"] });
+  const corsMatchers = compileOriginMatchers(config.corsOrigins);
+  void app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin) return cb(null, true);
+      if (config.corsAllowAll) return cb(null, true);
+      return cb(null, isOriginAllowed(origin, corsMatchers));
+    },
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["content-type", "authorization", "x-publisher-api-key"],
+    exposedHeaders: ["x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after"],
+  });
+
+  app.addHook("onSend", async (_req, reply, payload) => {
+    if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff");
+    if (!reply.hasHeader("referrer-policy")) reply.header("referrer-policy", "no-referrer");
+    if (!reply.hasHeader("x-frame-options")) reply.header("x-frame-options", "DENY");
+    if (!reply.hasHeader("permissions-policy")) reply.header("permissions-policy", "interest-cohort=()");
+    if (!reply.hasHeader("cache-control")) reply.header("cache-control", "no-store");
+    return payload;
+  });
 
   app.get("/healthz", async () => ({ ok: true }));
 
   app.post("/v1/chat/completions", async (req, reply) => {
     if (!requireGatewayAuth(req.headers, config.gatewayApiKey)) {
       return reply.status(401).send({ error: "unauthorized" });
+    }
+
+    const publisherApiKey = typeof req.headers["x-publisher-api-key"] === "string" ? req.headers["x-publisher-api-key"] : null;
+    if (config.rateLimitChatPerMinute > 0) {
+      const rlScope = rateLimitScopeFromRequest(publisherApiKey, req.ip);
+      const rl = await rateLimit(
+        redis,
+        gatewayRateLimitKey([rlScope.scope, rlScope.id, "chat"]),
+        config.rateLimitChatPerMinute,
+        1,
+      );
+      reply.header("x-ratelimit-limit", String(rl.limit));
+      reply.header("x-ratelimit-remaining", String(rl.remaining));
+      reply.header("x-ratelimit-reset", String(rl.resetAtEpochSeconds));
+      if (!rl.allowed) {
+        reply.header("retry-after", String(Math.max(1, rl.resetAtEpochSeconds - Math.floor(Date.now() / 1000))));
+        return reply.status(429).send({ error: "rate_limited" });
+      }
     }
 
     const input = req.body as ChatCompletionsRequest;
@@ -33,7 +101,9 @@ export function buildGatewayServer(deps: GatewayDeps) {
     const wantsStream = input.stream === true;
     const decideReq = buildDecideRequest(input);
     const bazaarPromise =
-      decideReq && shouldInjectAds(input) ? fetchBazaarContent(config, decideReq) : Promise.resolve(null);
+      decideReq && shouldInjectAds(input) && publisherApiKey
+        ? fetchBazaarContent(config, decideReq, publisherApiKey)
+        : Promise.resolve(null);
 
     const upstreamRes = await callUpstream(config, input);
 
@@ -82,4 +152,3 @@ export function buildGatewayServer(deps: GatewayDeps) {
 
   return app;
 }
-

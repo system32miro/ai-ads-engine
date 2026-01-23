@@ -16,6 +16,23 @@ pnpm -C apps/ads-api start
 
 Nota: o `docker-compose.yml` expõe o Postgres em `localhost:5433` (para evitar conflito comum com `5432`). Ajusta `DATABASE_URL` no `.env` se precisares de outra porta.
 
+## Tenancy (publisher keys)
+
+O `ads-api` serve inventory **direct** por `publisher` (e pode usar inventory **network** global como fallback). Para fazer `POST /v1/ads/decide`, inclui sempre:
+
+- Header: `x-publisher-api-key: <pub_…>`
+
+No modo local, define `DEMO_PUBLISHER_API_KEY` no `.env` (o `seed` cria a key para o publisher `demo`).
+
+### Rotação / revogação de keys (admin)
+
+- Listar keys: `GET /v1/admin/publishers/:id/keys`
+- Criar key: `POST /v1/admin/publishers/:id/keys` (retorna `{ apiKey }` uma única vez)
+- Revogar: `POST /v1/admin/publishers/:id/keys/:keyId/revoke`
+- Reativar (dev): `POST /v1/admin/publishers/:id/keys/:keyId/unrevoke`
+
+Uma key revogada deixa imediatamente de funcionar em `POST /v1/ads/decide` (e o gateway deixa de conseguir injetar ads).
+
 ## Smoke test
 
 Com Postgres/Redis a correr e `.env` configurado:
@@ -30,6 +47,24 @@ Valida o fluxo `decide → impression → click → /r/:token` e garante que cli
 
 - JSON (admin): `GET /v1/admin/metrics?hours=1` (requer `x-admin-api-key`)
 - Prometheus: `GET /metrics`
+
+## Rate limiting
+
+Rate limiting é feito via Redis e é configurável por env:
+
+- `ADS_RATE_LIMIT_DECIDE_PER_MIN` (por `publisher_id`)
+- `ADS_RATE_LIMIT_EVENTS_PER_MIN` (por IP; incrementa por batch size)
+- `ADS_RATE_LIMIT_REDIRECT_PER_MIN` (por IP)
+- `GATEWAY_RATE_LIMIT_PER_MIN` (por publisher key quando presente, senão por IP)
+
+## CORS (browser)
+
+Para chamadas a partir de browsers, configura allowlists (CSV):
+
+- `ADS_CORS_ORIGINS` (ads-api)
+- `GATEWAY_CORS_ORIGINS` (llm-gateway)
+
+Dica: requests server-to-server não usam `Origin` e não são bloqueados por CORS. Usa `*` apenas em dev.
 
 ## Conversões (MVP)
 
@@ -57,6 +92,8 @@ Valida o fluxo `decide → impression → click → /r/:token` e garante que cli
 pnpm -C apps/demo-web dev
 ```
 
+Nota: o demo usa `VITE_PUBLISHER_API_KEY` para chamar `POST /v1/ads/decide`.
+
 ## LLM Gateway (Chat Completions)
 
 O `apps/llm-gateway` é um proxy compatível com `/v1/chat/completions` que pode anexar `bazaar_content` (ads) em `search/browse`.
@@ -72,6 +109,7 @@ Exemplo (non-stream):
 ```bash
 curl -s http://localhost:8788/v1/chat/completions \
   -H "content-type: application/json" \
+  -H "x-publisher-api-key: $DEMO_PUBLISHER_API_KEY" \
   --data-binary @- <<'JSON' | cat
 {
   "model": "mock",

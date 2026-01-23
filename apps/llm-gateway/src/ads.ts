@@ -49,13 +49,14 @@ export function buildDecideRequest(input: ChatCompletionsRequest): DecideAdsRequ
 export async function fetchBazaarContent(
   config: GatewayConfig,
   decide: DecideAdsRequest,
+  publisherApiKey: string,
 ): Promise<DecideAdsResponse["bazaar_content"] | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(2_000, config.upstreamTimeoutMs));
   try {
     const res = await fetch(`${config.adsApiBaseUrl}/v1/ads/decide`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-publisher-api-key": publisherApiKey },
       body: JSON.stringify(decide),
       signal: controller.signal,
     });
@@ -68,4 +69,3 @@ export async function fetchBazaarContent(
     clearTimeout(timeout);
   }
 }
-

@@ -61,3 +61,4 @@ For PRs, include:
 - For production, rotate `ADS_TOKEN_SECRET` and treat `adDataToken` as opaque (don’t log full tokens).
 - Keep ads clearly separated/labelled; avoid mixing ad content into LLM responses.
 - Consent: when `consent.tracking=false`, the system avoids storing user identifiers (no `stableIdHash` in tokens/events) and skips user-level frequency capping.
+- Tenancy: `POST /v1/ads/decide` requires `x-publisher-api-key` (direct inventory is scoped per publisher; `network` is global fallback).
