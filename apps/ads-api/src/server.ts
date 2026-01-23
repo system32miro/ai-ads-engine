@@ -228,10 +228,12 @@ export function buildServer(deps: AdsApiDeps) {
       const claims = await verifyAdToken(redis, config.tokenSecret, event.adDataToken);
       if (!claims) continue;
 
+      const trackingAllowed = claims.trackingAllowed ?? true;
+
       const eventTime = new Date(event.timestampMs);
-      const clientPlatform = event.client?.platform ?? null;
-      const clientAppVersion = event.client?.appVersion ?? null;
-      const clientSdkVersion = event.client?.sdkVersion ?? null;
+      const clientPlatform = trackingAllowed ? (event.client?.platform ?? null) : null;
+      const clientAppVersion = trackingAllowed ? (event.client?.appVersion ?? null) : null;
+      const clientSdkVersion = trackingAllowed ? (event.client?.sdkVersion ?? null) : null;
 
       if (event.type === "impression") {
         const res = await db.query(
@@ -261,14 +263,14 @@ export function buildServer(deps: AdsApiDeps) {
             eventTime,
             event.timestampMs,
             event.viewabilityMs ?? null,
-            event.requestId ?? null,
+            trackingAllowed ? event.requestId ?? null : null,
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
-            claims.stableIdHash ?? null,
+            trackingAllowed ? claims.stableIdHash ?? null : null,
             clientPlatform,
             clientAppVersion,
             clientSdkVersion,
@@ -279,7 +281,7 @@ export function buildServer(deps: AdsApiDeps) {
         accepted += 1;
         metrics.adsEventsAcceptedTotal.inc({ type: event.type });
 
-        if (claims.campaignId && claims.stableIdHash) {
+        if (claims.campaignId && trackingAllowed && claims.stableIdHash) {
           const day = utcDayKey(eventTime);
           const ttl = secondsUntilUtcDayEnd(eventTime);
           const userKey = stableUserKey(claims.stableIdHash);
@@ -354,14 +356,14 @@ export function buildServer(deps: AdsApiDeps) {
             event.impressionId ?? null,
             eventTime,
             event.timestampMs,
-            event.requestId ?? null,
+            trackingAllowed ? event.requestId ?? null : null,
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
-            claims.stableIdHash ?? null,
+            trackingAllowed ? claims.stableIdHash ?? null : null,
             clientPlatform,
             clientAppVersion,
             clientSdkVersion,
@@ -411,14 +413,14 @@ export function buildServer(deps: AdsApiDeps) {
             event.timestampMs,
             event.value ?? null,
             event.currency ?? null,
-            event.requestId ?? null,
+            trackingAllowed ? event.requestId ?? null : null,
             event.adUnitId ?? claims.adUnitId ?? null,
             event.adsRequestId ?? claims.adsRequestId ?? null,
             event.adInstanceId ?? claims.adInstanceId ?? null,
             claims.advertiserId ?? null,
             claims.campaignId ?? null,
             claims.creativeId ?? null,
-            claims.stableIdHash ?? null,
+            trackingAllowed ? claims.stableIdHash ?? null : null,
             clientPlatform,
             clientAppVersion,
             clientSdkVersion,
@@ -449,6 +451,7 @@ export function buildServer(deps: AdsApiDeps) {
     const claims = await verifyAdToken(redis, config.tokenSecret, token);
     if (!claims) return reply.status(400).send({ error: "invalid_token" });
 
+    const trackingAllowed = claims.trackingAllowed ?? true;
     const tokenId = extractOpaqueTokenId(token);
     const clickId = tokenId ?? `clk_r_${crypto.randomUUID()}`;
     const nowMs = Date.now();
@@ -504,7 +507,7 @@ export function buildServer(deps: AdsApiDeps) {
           claims.advertiserId ?? null,
           claims.campaignId ?? null,
           claims.creativeId ?? null,
-          claims.stableIdHash ?? null,
+          trackingAllowed ? claims.stableIdHash ?? null : null,
           null,
           null,
           null,

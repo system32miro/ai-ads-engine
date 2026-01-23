@@ -10,6 +10,7 @@ export type AdTokenClaims = {
   v: 1;
   iat: number;
   exp: number;
+  trackingAllowed?: boolean;
   stableIdHash?: string;
   adInstanceId: string;
   creativeId: string;

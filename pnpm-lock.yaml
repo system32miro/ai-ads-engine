@@ -50,6 +50,22 @@ importers:
         specifier: ^22.10.2
         version: 22.19.7
 
+  apps/llm-gateway:
+    dependencies:
+      '@ai-ads-engine/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@fastify/cors':
+        specifier: ^10.0.1
+        version: 10.1.0
+      fastify:
+        specifier: ^5.2.1
+        version: 5.7.1
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.19.7
+
   apps/demo-web:
     dependencies:
       '@ai-ads-engine/contracts':

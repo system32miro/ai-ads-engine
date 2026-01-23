@@ -32,6 +32,13 @@ function isCommercialQuery(query: string): boolean {
   return patterns.some((p) => q.includes(p));
 }
 
+function trackingAllowedFromConsent(input: DecideAdsRequest): boolean {
+  // Default allow (apps can explicitly opt-out with consent.tracking=false).
+  const consent = input.user.consent;
+  if (!consent) return true;
+  return consent.tracking === true;
+}
+
 export type DecideDeps = {
   config: AdsApiConfig;
   db: DbPool;
@@ -40,6 +47,7 @@ export type DecideDeps = {
 
 export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Promise<DecideAdsResponse> {
   const { config, db, redis } = deps;
+  const trackingAllowed = trackingAllowedFromConsent(input);
   const isTierEligible = input.user.tier === "free" || input.user.tier === "go";
   const isSurfaceEligible = input.context.surface === "search" || input.context.surface === "browse";
   if (!isTierEligible || !isSurfaceEligible) return { bazaar_content: null };
@@ -57,15 +65,15 @@ export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Prom
   if (candidates.length === 0) return { bazaar_content: null };
 
   const day = utcDayKey();
-  const userKey = stableUserKey(input.user.stableIdHash);
+  const userKey = trackingAllowed ? stableUserKey(input.user.stableIdHash) : null;
 
   const campaignIds = Array.from(new Set(candidates.map((c) => c.campaignId)));
-  const freqKeys = campaignIds.map((campaignId) => freqCapImpressionKey(userKey, campaignId, day));
+  const freqKeys = userKey ? campaignIds.map((campaignId) => freqCapImpressionKey(userKey, campaignId, day)) : [];
   const spentDayKeys = campaignIds.map((campaignId) => spentDayKey(campaignId, day));
   const spentTotalKeys = campaignIds.map((campaignId) => spentTotalKey(campaignId));
 
   const [freqVals, spentDayVals, spentTotalVals] = await Promise.all([
-    redis.mGet(freqKeys),
+    freqKeys.length ? redis.mGet(freqKeys) : Promise.resolve([]),
     redis.mGet(spentDayKeys),
     redis.mGet(spentTotalKeys),
   ]);
@@ -81,7 +89,7 @@ export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Prom
   }
 
   const filtered = candidates.filter((c) => {
-    if (config.freqCapImpressionsPerDay > 0) {
+    if (trackingAllowed && config.freqCapImpressionsPerDay > 0) {
       const seen = freqByCampaign.get(c.campaignId) ?? 0;
       if (seen >= config.freqCapImpressionsPerDay) return false;
     }
@@ -112,7 +120,8 @@ export async function decideAds(deps: DecideDeps, input: DecideAdsRequest): Prom
       const token = await storeAdToken(redis, config.tokenSecret, {
         iat: now,
         exp: now + 60 * 60, // 1h
-        stableIdHash: input.user.stableIdHash,
+        trackingAllowed,
+        stableIdHash: trackingAllowed ? input.user.stableIdHash : undefined,
         adInstanceId,
         creativeId: c.creativeId,
         advertiserId: c.advertiserId,

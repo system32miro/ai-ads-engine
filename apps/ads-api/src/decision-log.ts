@@ -8,6 +8,7 @@ export async function logDecision(
 ): Promise<void> {
   const returnedAds = output.bazaar_content?.ads_content.ads.length ?? 0;
   const adsRequestId = output.bazaar_content?.ads_content.adsRequestId ?? null;
+  const trackingAllowed = input.user.consent ? input.user.consent.tracking === true : true;
 
   await db.query(
     `
@@ -27,7 +28,7 @@ export async function logDecision(
     [
       input.requestId,
       adsRequestId,
-      input.user.stableIdHash,
+      trackingAllowed ? input.user.stableIdHash : null,
       input.user.tier,
       input.user.geo?.country ?? null,
       input.context.surface,
@@ -37,4 +38,3 @@ export async function logDecision(
     ],
   );
 }
-

@@ -6,6 +6,4 @@ dist
 .env.*.local
 .next
 coverage
-AGENTS.md
-CLAUDE.md
 .claude
