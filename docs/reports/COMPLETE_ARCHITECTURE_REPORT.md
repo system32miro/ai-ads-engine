@@ -1,133 +1,133 @@
-# Arquitetura Completa do Sistema de Ads - ChatGPT Android
+# Complete Ads System Architecture - ChatGPT Android
 
-**Data**: 2026-01-20
-**Versao Analisada**: v1.2026.013
-**Status**: Analise Estatica Completa (~95%)
-
----
-
-## Sumario Executivo
-
-Esta analise completou a Fase 1 do plano, alcancando ~95% de compreensao da arquitetura de ads do ChatGPT Android. Os principais gaps restantes requerem analise dinamica (mitmproxy, Frida).
+**Date**: 2026-01-20
+**Version Analyzed**: v1.2026.013
+**Status**: Complete Static Analysis (~95%)
 
 ---
 
-## 1. Estruturas de Dados (100%)
+## Executive Summary
+
+This analysis completed Phase 1 of the plan, achieving ~95% understanding of the ChatGPT Android ads architecture. The remaining gaps require dynamic analysis (mitmproxy, Frida).
+
+---
+
+## 1. Data Structures (100%)
 
 ### 1.1 SearchAd (`az/r0.java`)
 
 ```
-Campos:
-- adInstanceId (String)     - ID unico da instancia do ad
-- creativeId (String)       - ID do creative
-- title (String)            - Titulo do anuncio
-- body (String?)            - Corpo do texto
-- imageUrl (String?)        - URL da imagem
-- target (AdTarget)         - URL de destino
-- adDataToken (String?)     - Token de tracking
-- advertiser (Advertiser?)  - Dados do anunciante
+Fields:
+- adInstanceId (String)     - Unique ad instance ID
+- creativeId (String)       - Creative ID
+- title (String)            - Ad title
+- body (String?)            - Body text
+- imageUrl (String?)        - Image URL
+- target (AdTarget)         - Destination URL
+- adDataToken (String?)     - Tracking token
+- advertiser (Advertiser?)  - Advertiser data
 ```
 
 ### 1.2 AdTarget (`az/c.java`)
 
 ```
-Campos:
-- type (AdTargetType)       - Tipo: "Url"
-- value (String)            - URL de destino
+Fields:
+- type (AdTargetType)       - Type: "Url"
+- value (String)            - Destination URL
 ```
 
 ### 1.3 SearchAdsCarousel (`az/u0.java`)
 
 ```
-Campos:
-- adsRequestId (String)     - ID do request
-- advertiser (Advertiser?)  - Info do anunciante
-- ads (List<SearchAd>)      - Lista de ads
-- preamble (String?)        - Texto "Sponsored"
+Fields:
+- adsRequestId (String)     - Request ID
+- advertiser (Advertiser?)  - Advertiser info
+- ads (List<SearchAd>)      - List of ads
+- preamble (String?)        - "Sponsored" text
 ```
 
 ### 1.4 BazaarContent (`y30/u.java`)
 
 ```
-Campos:
-- adsContent (SearchAdsCarousel) - Carousel de ads
+Fields:
+- adsContent (SearchAdsCarousel) - Ads carousel
 Content Type Index: 11
 ```
 
 ### 1.5 AdEvent (`ol0/c.java`)
 
 ```
-Campos:
-- id (String)               - ID do evento
-- version (int)             - Versao
-- type (String)             - Tipo (impression, click)
+Fields:
+- id (String)               - Event ID
+- version (int)             - Version
+- type (String)             - Type (impression, click)
 - timestamp_ms (long)       - Timestamp
-- network_name (String)     - Nome da rede
-- creative_id (String)      - ID do creative
-- placement (String?)       - Posicionamento
-- ad_unit_id (String)       - ID da unidade de ad
-- impression_id (String?)   - ID da impressao
-- app_user_id (String)      - ID do utilizador
-- app_session_id (String)   - ID da sessao
-- revenue_micros (Long?)    - Revenue em micros
-- currency (String?)        - Moeda
-- precision (String?)       - Precisao
-- mediator_error_code (Int?) - Codigo de erro
+- network_name (String)     - Network name
+- creative_id (String)      - Creative ID
+- placement (String?)       - Placement
+- ad_unit_id (String)       - Ad unit ID
+- impression_id (String?)   - Impression ID
+- app_user_id (String)      - User ID
+- app_session_id (String)   - Session ID
+- revenue_micros (Long?)    - Revenue in micros
+- currency (String?)        - Currency
+- precision (String?)       - Precision
+- mediator_error_code (Int?) - Error code
 ```
 
 ### 1.6 ImpressionEvent (`j80/v3.java`)
 
 ```
-Campos:
+Fields:
 - type (String)             - Default: "impression"
 - timestamp (Instant)       - Timestamp
-- cardId (String)           - ID do card
-- dwellTimeSeconds (double) - Tempo de visualizacao
+- cardId (String)           - Card ID
+- dwellTimeSeconds (double) - View time
 ```
 
 ---
 
 ## 2. GraphQL Queries (100%)
 
-### 2.1 Mutations Descobertas
+### 2.1 Discovered Mutations
 
-| Nome | Descricao | Ficheiro |
-|------|-----------|----------|
-| `GizmoActionOperationUpdate` | Atualizar status de operacao | `rh0/u.java` |
-| `GizmoSubmitReview` | Submeter review | `rh0/a1.java` |
-| `GizmoSidebar` | Acoes de sidebar | `rh0/x0.java` |
+| Name | Description | File |
+|------|-------------|------|
+| `GizmoActionOperationUpdate` | Update operation status | `rh0/u.java` |
+| `GizmoSubmitReview` | Submit review | `rh0/a1.java` |
+| `GizmoSidebar` | Sidebar actions | `rh0/x0.java` |
 
-### 2.2 Queries Descobertas
+### 2.2 Discovered Queries
 
-| Nome | Descricao | Ficheiro |
-|------|-----------|----------|
-| `GizmoDiscovery` | Descoberta de GPTs | `rh0/j0.java` |
-| `GizmoWithMemory` | GPTs com memoria | `rh0/k1.java` |
-| `GizmoBootstrap` | Bootstrap inicial | `rh0/y.java` |
-| `GizmoGetReview` | Obter review | `rh0/m0.java` |
+| Name | Description | File |
+|------|-------------|------|
+| `GizmoDiscovery` | GPTs discovery | `rh0/j0.java` |
+| `GizmoWithMemory` | GPTs with memory | `rh0/k1.java` |
+| `GizmoBootstrap` | Initial bootstrap | `rh0/y.java` |
+| `GizmoGetReview` | Get review | `rh0/m0.java` |
 | `GizmoOauthRedirect` | OAuth redirect | `rh0/p0.java` |
-| `GetGizmoPreview` | Preview de GPT | `rh0/c.java` |
-| `GizmoUserActionSettings` | Settings de acoes | `rh0/f1.java` |
+| `GetGizmoPreview` | GPT preview | `rh0/c.java` |
+| `GizmoUserActionSettings` | Action settings | `rh0/f1.java` |
 
-### 2.3 Nota sobre Ads
+### 2.3 Note About Ads
 
-Os ads NAO sao carregados via GraphQL. Sao parte do response streaming da API principal (`chatgpt-backend.com`), dentro do campo `bazaar_content`.
+Ads are NOT loaded via GraphQL. They are part of the streaming response from the main API (`chatgpt-backend.com`), inside the `bazaar_content` field.
 
 ---
 
-## 3. Sistema de Beacons (100%)
+## 3. Beacon System (100%)
 
-### 3.1 Tipos de Beacons (`li0/vb.java`)
+### 3.1 Beacon Types (`li0/vb.java`)
 
-| Enum | Valor JSON |
+| Enum | JSON Value |
 |------|------------|
 | `SearchAds` | `"bazaar"` |
 | `BeaconBanner` | `"beacon_banner"` |
 | `BeaconBottomSheet` | `"beacon_bottom_sheet"` |
 
-### 3.2 Eventos de Beacon (`k00/o.java`)
+### 3.2 Beacon Events (`k00/o.java`)
 
-Quando um beacon e mostrado:
+When a beacon is shown:
 ```json
 {
   "beacon_id": "...",
@@ -136,7 +136,7 @@ Quando um beacon e mostrado:
 }
 ```
 
-Quando um beacon e clicado:
+When a beacon is clicked:
 ```json
 {
   "beacon_id": "...",
@@ -148,19 +148,19 @@ Quando um beacon e clicado:
 
 ### 3.3 Tracking Events
 
-| Campo | Descricao |
-|-------|-----------|
-| `beacon_id` | ID unico do beacon |
-| `view_type` | Tipo de visualizacao |
-| `latency_ms` | Latencia de carregamento |
-| `visibility_duration_ms` | Tempo visivel |
-| `action_item_id` | ID da acao tomada |
+| Field | Description |
+|-------|-------------|
+| `beacon_id` | Unique beacon ID |
+| `view_type` | View type |
+| `latency_ms` | Load latency |
+| `visibility_duration_ms` | Time visible |
+| `action_item_id` | Action ID taken |
 
 ---
 
 ## 4. Click Handlers (100%)
 
-### 4.1 Fluxo de Click
+### 4.1 Click Flow
 
 ```
 User Click
@@ -169,7 +169,7 @@ User Click
 Compose onClick
     |
     v
-a4.openUri(url)  <-- Metodo descoberto em r70/a.java
+a4.openUri(url)  <-- Method discovered in r70/a.java
     |
     v
 CustomTabsActivityResultContract
@@ -178,27 +178,27 @@ CustomTabsActivityResultContract
 Chrome Custom Tabs
     |
     v
-URL do Advertiser
+Advertiser URL
 ```
 
 ### 4.2 CustomTabsActivityResultContract
 
-Ficheiro: `com/openai/platform/uri/CustomTabsActivityResultContract.java`
+File: `com/openai/platform/uri/CustomTabsActivityResultContract.java`
 
 ```java
-// Cria intent para abrir URL em Chrome Custom Tabs
+// Creates intent to open URL in Chrome Custom Tabs
 public Intent createIntent(Context context, Uri uri) {
     return new Intent().setData(uri)
         .putExtra("ACTIVITY_OPTIONS_BUNDLE", ...);
 }
 ```
 
-### 4.3 Uso do adDataToken
+### 4.3 adDataToken Usage
 
-O `adDataToken` e incluido no tracking mas NAO modifica a URL de destino. E provavel que seja usado para:
-1. Registar impressao no servidor
-2. Atribuir conversao
-3. Calcular revenue
+The `adDataToken` is included in tracking but does NOT modify the destination URL. It's likely used to:
+1. Register impression on server
+2. Attribute conversion
+3. Calculate revenue
 
 ---
 
@@ -206,10 +206,10 @@ O `adDataToken` e incluido no tracking mas NAO modifica a URL de destino. E prov
 
 ### 5.1 AnalyticsEventEnvelope (Protobuf)
 
-Ficheiro: `protobuf_analytics_events/v1/AnalyticsEventEnvelope.java`
+File: `protobuf_analytics_events/v1/AnalyticsEventEnvelope.java`
 
 ```
-Campos:
+Fields:
 - event_name (String)
 - event_class (String)
 - event_id (String)
@@ -223,18 +223,18 @@ Campos:
 - client_metadata (ClientMetadata)
 ```
 
-### 5.2 Plataformas de Analytics
+### 5.2 Analytics Platforms
 
-| Plataforma | Uso |
-|------------|-----|
+| Platform | Use |
+|----------|-----|
 | **Statsig** | Feature flags, A/B testing |
 | **Segment** | Event tracking |
-| **Datadog RUM** | Telemetria de performance |
+| **Datadog RUM** | Performance telemetry |
 | **Sentry** | Error tracking |
 
-### 5.3 Eventos de Impression
+### 5.3 Impression Events
 
-Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
+Files: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 
 - `ChatgptImageSelectionDialogImpression`
 - `ChatgptImagePromptImpression`
@@ -246,9 +246,9 @@ Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 
 ## 6. Content Types (100%)
 
-### 6.1 Enum ContentType (`o30/i0.java`)
+### 6.1 ContentType Enum (`o30/i0.java`)
 
-| Index | Tipo |
+| Index | Type |
 |-------|------|
 | 0 | Text |
 | 1 | ExecutionOutput |
@@ -264,10 +264,10 @@ Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 | **11** | **BazaarContent** (ADS) |
 | 12 | Unsupported |
 
-### 6.2 Enum MessageAuthor (`c40/f5.java`)
+### 6.2 MessageAuthor Enum (`c40/f5.java`)
 
-| Index | Autor |
-|-------|-------|
+| Index | Author |
+|-------|--------|
 | 0 | User |
 | 1 | Assistant |
 | 31 | **Bazaar** (ADS) |
@@ -275,7 +275,7 @@ Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 
 ### 6.3 Tool Types (`n30/g.java`)
 
-| Key | Tipo |
+| Key | Type |
 |-----|------|
 | `browser` | BrowseResult |
 | `bing_search` | BrowseResult |
@@ -287,18 +287,18 @@ Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 
 ---
 
-## 7. Endpoints Descobertos
+## 7. Discovered Endpoints
 
-| Endpoint | Funcao |
-|----------|--------|
-| `api.openai.com/v1` | API principal |
-| `chatgpt-backend.com` | Backend ChatGPT |
+| Endpoint | Function |
+|----------|----------|
+| `api.openai.com/v1` | Main API |
+| `chatgpt-backend.com` | ChatGPT backend |
 | `ab.chatgpt.com/v1` | Statsig A/B testing |
-| `auth.openai.com` | Autenticacao |
+| `auth.openai.com` | Authentication |
 
 ---
 
-## 8. Diagrama de Arquitetura
+## 8. Architecture Diagram
 
 ```
 +-------------------+
@@ -357,12 +357,12 @@ Ficheiros: `protobuf_analytics_events/v1/Chatgpt*Impression.java`
 
 ---
 
-## 9. Gap Analysis Final
+## 9. Final Gap Analysis
 
 ```
-Estruturas de Dados:     [####################] 100%
+Data Structures:         [####################] 100%
 GraphQL Queries:         [####################] 100%
-Sistema de Beacons:      [####################] 100%
+Beacon System:           [####################] 100%
 Click Handlers:          [####################] 100%
 Analytics Classes:       [####################] 100%
 Content Types:           [####################] 100%
@@ -372,38 +372,38 @@ Server-Side Logic:       [##########----------]  50%
 TOTAL:                   [###################-]  95%
 ```
 
-### Gaps Restantes (Requer Analise Dinamica)
+### Remaining Gaps (Requires Dynamic Analysis)
 
-1. **Endpoint de Ads** - O endpoint exato para obter ads ainda nao foi confirmado (provavelmente embutido no response principal)
+1. **Ads Endpoint** - The exact endpoint for obtaining ads has not yet been confirmed (probably embedded in main response)
 
-2. **Server-Side Logic** - Criterios de targeting, decisao de mostrar ads
+2. **Server-Side Logic** - Targeting criteria, decision to show ads
 
-3. **Payload Real** - JSON real do `bazaar_content` em producao
+3. **Real Payload** - Real JSON of `bazaar_content` in production
 
 ---
 
-## 10. Proximos Passos (Fase 2)
+## 10. Next Steps (Phase 2)
 
-### Para completar a 100%:
+### To complete to 100%:
 
-1. **Configurar mitmproxy** com certificado no device
-2. **Capturar trafego real** de ads
-3. **Documentar JSON format** real
-4. **(Opcional) Frida hooks** para tracking runtime
+1. **Configure mitmproxy** with certificate on device
+2. **Capture real traffic** of ads
+3. **Document real JSON format**
+4. **(Optional) Frida hooks** for runtime tracking
 
-### Comandos para Fase 2:
+### Commands for Phase 2:
 
 ```bash
-# Iniciar mitmproxy
+# Start mitmproxy
 mitmproxy -p 8080
 
-# Frida hook para CustomTabs
+# Frida hook for CustomTabs
 frida -U -f com.openai.chatgpt -l hook_customtabs.js
 
-# Frida hook para Statsig
+# Frida hook for Statsig
 frida -U -f com.openai.chatgpt -l hook_statsig.js
 ```
 
 ---
 
-*Documento gerado automaticamente pela analise estatica do APK v1.2026.013*
+*Document generated automatically from static analysis of APK v1.2026.013*

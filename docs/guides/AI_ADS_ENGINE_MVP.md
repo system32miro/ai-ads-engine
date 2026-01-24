@@ -1,122 +1,88 @@
-# AI Ads Engine (Bazaar-style) — MVP Design Doc
+# AI Ads Engine MVP Guide (Bazaar-style)
 
-Este documento define uma arquitetura **implementável** para um motor de ads “AI-native” inspirado no padrão descrito nesta pasta `docs/`:
-ads como **Content Type** (ex.: `bazaar_content`) que o cliente apenas renderiza, enquanto **toda a decisão** vive no servidor.
+This guide describes the MVP architecture implemented in this repository: ads are delivered as **structured content** (`bazaar_content`) that UIs render explicitly.
 
-## Objetivos
+---
 
-- Injetar ads como **conteúdo estruturado** (não texto) num pipeline de chat.
-- Suportar rollout controlado (tier/geo/%), experiências e configs.
-- Tracking end-to-end de impression/click com atribuição robusta.
-- Permitir múltiplas fontes de inventário (campanhas diretas + rede).
-- Ser “UI-agnostic”: web/mobile renderizam o mesmo payload.
+## Goals
 
-## Não‑objetivos (MVP)
+- Return ads as a separate structured module (`bazaar_content`) instead of mixing into LLM text.
+- End-to-end measurement: impression → click → conversion with dedupe and attribution.
+- Multi-tenant inventory: direct per publisher, plus optional global network fallback.
+- Operability: admin CRUD, audit endpoints, and Prometheus metrics.
+- Consent-aware tracking: respect opt-out by not storing user identifiers.
 
-- RTB/leilão complexo, ML de ranking, ou billing completo.
-- UI de console completa (apenas esqueleto).
-- “Personalização profunda” baseada em perfis; começar com contextual + consent.
+---
 
-## Contrato (payload) — `bazaar_content`
+## Contracts (source of truth)
 
-Formato canónico para clientes:
+`packages/contracts` defines Zod schemas for:
 
-- `bazaar_content: BazaarContent | null`
-  - `ads_content: SearchAdsCarousel | null`
-  - `__debug_info?: AdsDebugInfo` (apenas modo debug)
-- `SearchAdsCarousel`
-  - `type: "SearchAdsCarousel"`
-  - `adsRequestId: string`
-  - `preamble: string` (ex.: “Sponsored/Patrocinado”)
-  - `ads: SearchAd[]`
-- `SearchAd`
-  - `adInstanceId`, `creativeId`, `advertiserId`
-  - `title`, `body`, `imageUrl?`, `faviconUrl?`
-  - `target: { type: "Url", value: string }`
-  - `adDataToken: string` (token opaco assinado; ver “Tokens”)
+- `DecideAdsRequest` / `DecideAdsResponse`
+- `BazaarContent` and `SearchAdsCarousel`
+- `ImpressionEvent`, `ClickEvent`, conversions payloads
 
-Notas:
+Treat `adDataToken` as opaque on clients.
 
-- Em modo normal (debug off), quando não há ads: `bazaar_content = null`.
-- Em modo debug (`ADS_INCLUDE_DEBUG_INFO=true`), decisões no-fill retornam `bazaar_content` com `ads_content = null` para anexar `__debug_info` (ex.: `noFillReason`, `queryPolicy.reasonCodes`).
+---
 
-## Serviços (MVP)
+## Services
 
-### `ads-api` (HTTP)
+### `apps/ads-api`
 
-Endpoints:
+Core responsibilities:
 
-- `POST /v1/ads/decide`
-  - entrada: contexto (query/intent/surface), user (tier/geo/locale/consent), placement (ad_unit).
-  - saída: `bazaar_content` (carousel) ou `null` (no-fill; exceto debug).
-- `POST /v1/ads/events`
-  - entrada: `impression|click|conversion` + `adDataToken` + metadados.
-  - saída: `202 Accepted`.
-- `GET /r/:adDataToken` (recomendado)
-  - valida token, regista click e faz `302` para o `target.value`.
+- `POST /v1/ads/decide`: eligibility → candidate retrieval → ranking → `bazaar_content`
+- `POST /v1/ads/events`: ingest impressions/clicks (deduped)
+- `GET /r/:token`: click source-of-truth + `302` redirect
+- `POST /v1/ads/conversions`: conversion attribution (admin-only MVP)
+- Admin CRUD and audit endpoints
 
-Admin/audit:
+### `apps/llm-gateway` (optional)
 
-- `GET /v1/admin/audit/ads-request/:adsRequestId` → decisão + ads servidos + events.
-- `GET /v1/admin/audit/request/:requestId` → funciona também quando não existe `adsRequestId` (no-fill).
+OpenAI-compatible Chat Completions proxy that:
 
-### `ads-worker` (jobs)
+- forwards upstream LLM responses unchanged
+- calls `ads-api` for `ai_ads.surface="search"`
+- injects `bazaar_content`
+  - non-stream: extra JSON field
+  - stream: final SSE chunk before `[DONE]`
 
-- agregações (CTR/fill/eCPM), pacing e dedupe.
-- export (futuro) para warehouse.
+### `apps/ads-worker`
 
-## Pipeline de decisão (server-side)
+Runs scheduled offer ingestion from configured `offer_sources` with locking and metrics.
 
-1) **Eligibility/Gating**
-- regras: tier (Free/Go), país, surface “search-like”, % rollout, consent.
-- provider: rules engine local (MVP) → Statsig/LaunchDarkly (opcional).
+---
 
-2) **Context Builder**
-- classifica intenção e extrai entidades/categorias (heurística no MVP).
+## Inventory model
 
-3) **Candidate Retrieval**
-- campanhas diretas (Postgres) + fallback para “rede” (connector opcional).
+- Direct inventory: `advertisers`, `campaigns`, `creatives` scoped by `publisher_id`
+- Network inventory: `publisher_id = NULL` used as global fallback
+- Offer ingestion converts external catalogs into `creatives` (idempotent upsert + soft-delete)
 
-4) **Ranking + Policy**
-- score simples: relevância + payout − penalizações (safety/diversidade).
-- aplica constraints: budget, frequency cap, bloqueios.
+---
 
-5) **Assemble**
-- gera `adsRequestId`, `adInstanceId`, e `adDataToken` por ad.
-- monta `SearchAdsCarousel`.
+## Eligibility & policy (MVP)
 
-## Tokens e atribuição
+Minimum gating:
 
-`adDataToken` deve ser **opaco** e verificável no servidor:
+- tier/surface eligibility
+- stable rollout percentage bucketing
+- policy gate (blocked keywords/domains/categories + URL scheme allowlist)
 
-- Opção A (recomendada): token aleatório curto (ID) que referencia um store (Redis/DB) com TTL.
-- Opção B (stateless): JWT/compact token assinado com `exp` e claims mínimos (mais longo; sem revogação fácil).
+No-fill reasons are recorded and exposed via metrics.
 
-Implementação neste repo: **Opção A com Redis** — o token é `tokenId.sig` (HMAC do ID) e as claims vivem no Redis com TTL.
+---
 
-## Data model (Postgres)
+## Measurement (MVP)
 
-Config:
-- `advertisers`, `campaigns`, `creatives`, `ad_units`
-- `targeting_rules`, `budgets`
+- Impression: client sends after viewability threshold (React renderer does 500ms)
+- Click: redirect logs first; optional client event merges metadata
+- Conversion: attributed by `clickId` within `ADS_ATTRIBUTION_WINDOW_DAYS`
 
-Eventos:
-- `impressions`, `clicks`, `conversions`
+---
 
-Real-time:
-- Redis para frequency caps + idempotency keys.
+## How to run locally
 
-## Ética, transparência e segurança
+See repo `README.md` for quickstart and smoke tests.
 
-- Ads sempre rotulados (`preamble`) e renderizados como “módulo separado”.
-- “Why this ad?” (metadados explicáveis) como campo opcional futuro.
-- Respeitar opt‑out: `consent.personalization=false` → apenas contextual + logging mínimo.
-- Bloquear tópicos sensíveis (policy denylist) no server-side.
-
-## Roadmap (após MVP)
-
-- embeddings + vector search (pgvector)
-- pacing avançado e experimentos
-- fraude (click spam, bots) e quality score
-- console completo (approval de criativos + billing)
-- conectores de rede (fallback inventory)

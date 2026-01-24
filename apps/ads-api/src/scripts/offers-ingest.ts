@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig } from "../config.js";
 import { createDbPool } from "../db.js";
+import type { DbPool } from "../db.js";
 import { runMigrations } from "../migrate.js";
 
 type CsvRow = Record<string, string>;
@@ -12,8 +13,8 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-export function parseArgs(argv: string[]): { file?: string; url?: string; sourceId: string } {
-  const out: { file?: string; url?: string; sourceId: string } = { sourceId: "offers" };
+export function parseArgs(argv: string[]): { file?: string; url?: string; sourceId: string; publisherId?: string } {
+  const out: { file?: string; url?: string; sourceId: string; publisherId?: string } = { sourceId: "offers" };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--file") {
@@ -27,6 +28,10 @@ export function parseArgs(argv: string[]): { file?: string; url?: string; source
     if (a === "--source-id") {
       const v = argv[i + 1];
       if (v) out.sourceId = v;
+    }
+    if (a === "--publisher-id") {
+      const v = argv[i + 1];
+      if (v) out.publisherId = v;
     }
   }
   return out;
@@ -287,9 +292,16 @@ function faviconFromUrl(url: string | undefined): string | null {
   }
 }
 
-export async function ingestOffers(params: { offers: Offer[]; sourceId: string; databaseUrl: string }) {
-  const db = createDbPool(params.databaseUrl);
-  await runMigrations(db);
+export async function ingestOffers(params: {
+  offers: Offer[];
+  sourceId: string;
+  publisherId?: string | null;
+  databaseUrl?: string;
+  db?: DbPool;
+}) {
+  const shouldCloseDb = !params.db;
+  const db = params.db ?? createDbPool(params.databaseUrl ?? loadConfig().databaseUrl);
+  if (!params.db) await runMigrations(db);
   const client = await db.connect();
 
   const offersByAdvertiser = new Map<string, Offer[]>();
@@ -300,7 +312,11 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
     offersByAdvertiser.set(o.advertiserId, list);
   }
 
-  const prefix = `offer_${params.sourceId}_`;
+  const publisherId = params.publisherId ?? null;
+  const scopePrefix = publisherId ? `offer_${publisherId}_${params.sourceId}_` : `offer_${params.sourceId}_`;
+  const advertiserPrefix = publisherId ? `pub_${publisherId}_${params.sourceId}_` : `net_${params.sourceId}_`;
+  const campaignSource: "direct" | "network" = publisherId ? "direct" : "network";
+  const campaignPriority = publisherId ? 150 : 200;
 
   try {
     await client.query("BEGIN");
@@ -310,45 +326,45 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
       const advertiserUrl = offers.find((o) => o.advertiserUrl)?.advertiserUrl ?? undefined;
       const faviconUrl = faviconFromUrl(advertiserUrl);
 
-      const internalAdvertiserId = `net_${params.sourceId}_${advertiserId}`;
+      const internalAdvertiserId = `${advertiserPrefix}${advertiserId}`;
 
       await client.query(
         `
           INSERT INTO advertisers (id, name, url, favicon_url, publisher_id)
-          VALUES ($1, $2, $3, $4, NULL)
+          VALUES ($1, $2, $3, $4, $5)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
             url = COALESCE(EXCLUDED.url, advertisers.url),
             favicon_url = COALESCE(EXCLUDED.favicon_url, advertisers.favicon_url),
-            publisher_id = NULL,
+            publisher_id = EXCLUDED.publisher_id,
             updated_at = now()
         `,
-        [internalAdvertiserId, advertiserName, advertiserUrl ?? null, faviconUrl],
+        [internalAdvertiserId, advertiserName, advertiserUrl ?? null, faviconUrl, publisherId],
       );
 
-      const campaignId = uuidV5FromString(`campaign:${params.sourceId}:${internalAdvertiserId}`);
+      const campaignId = uuidV5FromString(`campaign:${publisherId ?? "network"}:${params.sourceId}:${internalAdvertiserId}`);
       const campaignName = `${advertiserName} — Offers (${params.sourceId})`;
 
       await client.query(
         `
           INSERT INTO campaigns (id, advertiser_id, publisher_id, name, source, status, priority)
-          VALUES ($1::uuid, $2, NULL, $3, 'network', 'active', 200)
+          VALUES ($1::uuid, $2, $3, $4, $5, 'active', $6)
           ON CONFLICT (id) DO UPDATE SET
             advertiser_id = EXCLUDED.advertiser_id,
-            publisher_id = NULL,
+            publisher_id = EXCLUDED.publisher_id,
             name = EXCLUDED.name,
             source = EXCLUDED.source,
             status = EXCLUDED.status,
             priority = EXCLUDED.priority,
             updated_at = now()
         `,
-        [campaignId, internalAdvertiserId, campaignName],
+        [campaignId, internalAdvertiserId, publisherId, campaignName, campaignSource, campaignPriority],
       );
 
       const activeCreativeIds: string[] = [];
 
       for (const o of offers) {
-        const creativeId = `${prefix}${o.offerId}`;
+        const creativeId = `${scopePrefix}${o.offerId}`;
         activeCreativeIds.push(creativeId);
         allCreativeIds.push(creativeId);
 
@@ -358,11 +374,11 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
               id, campaign_id, advertiser_id, publisher_id, status,
               company_name, title, body, image_url, favicon_url, target_url, keywords
             )
-            VALUES ($1, $2::uuid, $3, NULL, 'active', $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2::uuid, $3, $4, 'active', $5, $6, $7, $8, $9, $10, $11)
             ON CONFLICT (id) DO UPDATE SET
               campaign_id = EXCLUDED.campaign_id,
               advertiser_id = EXCLUDED.advertiser_id,
-              publisher_id = NULL,
+              publisher_id = EXCLUDED.publisher_id,
               status = 'active',
               company_name = EXCLUDED.company_name,
               title = EXCLUDED.title,
@@ -377,6 +393,7 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
             creativeId,
             campaignId,
             internalAdvertiserId,
+            publisherId,
             advertiserName,
             o.title,
             o.body ?? null,
@@ -394,11 +411,11 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
           UPDATE creatives
           SET status = 'archived', updated_at = now()
           WHERE campaign_id = $1::uuid
-            AND publisher_id IS NULL
+            AND (publisher_id IS NOT DISTINCT FROM $4::text)
             AND id LIKE $2
             AND NOT (id = ANY($3::text[]))
         `,
-        [campaignId, `${prefix}%`, activeCreativeIds],
+        [campaignId, `${scopePrefix}%`, activeCreativeIds, publisherId],
       );
     }
 
@@ -407,11 +424,11 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
       `
         UPDATE creatives
         SET status = 'archived', updated_at = now()
-        WHERE publisher_id IS NULL
-          AND id LIKE $1
-          AND NOT (id = ANY($2::text[]))
+        WHERE (publisher_id IS NOT DISTINCT FROM $1::text)
+          AND id LIKE $2
+          AND NOT (id = ANY($3::text[]))
       `,
-      [`${prefix}%`, allCreativeIds],
+      [publisherId, `${scopePrefix}%`, allCreativeIds],
     );
 
     await client.query("COMMIT");
@@ -420,7 +437,7 @@ export async function ingestOffers(params: { offers: Offer[]; sourceId: string; 
     throw err;
   } finally {
     client.release();
-    await db.end();
+    if (shouldCloseDb) await db.end();
   }
 }
 
@@ -430,6 +447,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   assert(!(args.file && args.url), "Provide only one of --file or --url");
   const sourceId = args.sourceId || "offers";
+  const publisherId = args.publisherId ?? process.env["OFFERS_PUBLISHER_ID"] ?? null;
   const src = await readSource({
     file: args.file ?? process.env["OFFERS_SOURCE_FILE"],
     url: args.url ?? process.env["OFFERS_SOURCE_URL"],
@@ -439,7 +457,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   const offers = format === "csv" ? offersFromCsv(src.text) : offersFromJson(src.text);
   assert(offers.length > 0, "No offers found in input");
 
-  await ingestOffers({ offers, sourceId, databaseUrl: config.databaseUrl });
+  await ingestOffers({ offers, sourceId, publisherId, databaseUrl: config.databaseUrl });
   console.log(`[ads-api] offers ingested (${offers.length}) from ${src.origin}`);
 }
 

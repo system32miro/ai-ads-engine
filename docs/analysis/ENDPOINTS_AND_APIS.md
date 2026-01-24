@@ -1,56 +1,56 @@
-# 🌐 Endpoints e APIs Descobertos - ChatGPT Android V013
+# 🌐 Discovered Endpoints and APIs - ChatGPT Android V013
 
-**Data**: 2026-01-20
+**Date**: 2026-01-20
 
 ---
 
 ## 1. 🎯 OpenAI Endpoints
 
 ### Core API
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
-| `https://api.openai.com/v1` | API principal | `kr0/g.java:154` |
-| `https://auth.openai.com` | Autenticação | `kr0/g.java:166` |
+| Endpoint | Purpose | File |
+|----------|---------|------|
+| `https://api.openai.com/v1` | Main API | `kr0/g.java:154` |
+| `https://auth.openai.com` | Authentication | `kr0/g.java:166` |
 | `https://auth.openai.com/api/accounts/authorize` | OAuth authorize | `sx/a.java:27` |
 | `https://chatgpt.com/connector_platform_oauth_redirect` | OAuth callback | `z20/z0.java:132` |
 | `https://help.openai.com/en/articles/9055440` | FAQ/Help | `m90/l0.java:15` |
 
 ### A/B Testing (Statsig)
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
+| Endpoint | Purpose | File |
+|----------|---------|------|
 | `https://ab.chatgpt.com/v1` | Statsig API | `yy/nc.java:26` |
 | `https://ab.chatgpt.com/v1` | Statsig Events | `yy/nc.java:26` |
 
 ### Assets
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
-| `https://persistent.oaistatic.com/image-gen/nux.030F7330.mov` | Video NUX | `yy/b1.java:8` |
+| Endpoint | Purpose | File |
+|----------|---------|------|
+| `https://persistent.oaistatic.com/image-gen/nux.030F7330.mov` | NUX Video | `yy/b1.java:8` |
 
 ---
 
-## 2. 💳 Serviços de Pagamento
+## 2. 💳 Payment Services
 
 ### Stripe
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
+| Endpoint | Purpose | File |
+|----------|---------|------|
 | `https://api.stripe.com/v1/` | Stripe API | `ns/h.java:158` |
 | `https://q.stripe.com` | Stripe Analytics | `no0/b.java:34` |
 | `https://r.stripe.com/0` | Stripe Radar | `no0/g.java:106` |
 
 ### RevenueCat
 ```java
-// Erros de configuração revelam uso do RevenueCat
+// Configuration errors reveal RevenueCat usage
 "https://errors.rev.cat/configuring-sdk"
 "https://errors.rev.cat/finishTransactions"
 ```
 
 ---
 
-## 3. 🔐 Segurança
+## 3. 🔐 Security
 
 ### hCaptcha
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
+| Endpoint | Purpose | File |
+|----------|---------|------|
 | `https://js.hcaptcha.com/1/api.js` | hCaptcha JS | `ou0/c.java:97` |
 
 ---
@@ -58,8 +58,8 @@
 ## 4. 📊 Analytics & Tracking
 
 ### Statsig SDK
-| Endpoint | Propósito | Ficheiro |
-|----------|-----------|----------|
+| Endpoint | Purpose | File |
+|----------|---------|------|
 | `https://prodregistryv2.org/v1/rgstr_e` | Statsig Registry | `cg/l.java:87` |
 
 ---
@@ -97,7 +97,7 @@ new StatsigOptions(
 );
 ```
 
-### Atributos Enviados ao Statsig
+### Attributes Sent to Statsig
 
 ```java
 Map.Entry:
@@ -111,11 +111,11 @@ Map.Entry:
 
 ---
 
-## 6. 🔍 Protocolos Suportados
+## 6. 🔍 Supported Protocols
 
 ```java
 // mk0/b6.java:57
-Protocolos válidos:
+Valid protocols:
 - https://
 - http://
 - browse://     // Custom browser protocol
@@ -131,7 +131,7 @@ Protocolos válidos:
 
 ---
 
-## 7. 📱 Identificadores de App
+## 7. 📱 App Identifiers
 
 ```java
 // Package name
@@ -143,7 +143,7 @@ Protocolos válidos:
 
 ---
 
-## 8. 🎯 Diagrama de Arquitetura de Rede
+## 8. 🎯 Network Architecture Diagram
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -190,25 +190,25 @@ Protocolos válidos:
 
 ---
 
-## 9. 🔐 Segurança e Autenticação
+## 9. 🔐 Security and Authentication
 
 ### OAuth Flow
-1. App inicia OAuth via `auth.openai.com/api/accounts/authorize`
-2. User autentica (Google, Apple, Email)
-3. Redirect para `com.openai.chatgpt://` (deep link)
-4. App recebe token e autentica com `api.openai.com/v1`
+1. App initiates OAuth via `auth.openai.com/api/accounts/authorize`
+2. User authenticates (Google, Apple, Email)
+3. Redirect to `com.openai.chatgpt://` (deep link)
+4. App receives token and authenticates with `api.openai.com/v1`
 
 ### Tokens
 - `audience`: `https://api.openai.com/v1`
-- `scope`: Definido dinamicamente
+- `scope`: Dynamically defined
 - Auth header: Bearer token
 
 ---
 
-## 10. 📈 Stack Completa
+## 10. 📈 Complete Stack
 
-| Camada | Tecnologia |
-|--------|------------|
+| Layer | Technology |
+|-------|------------|
 | **A/B Testing** | Statsig SDK |
 | **Analytics** | Datadog RUM, Sentry |
 | **Payments** | Stripe, RevenueCat |
@@ -220,4 +220,4 @@ Protocolos válidos:
 
 ---
 
-*Endpoints extraídos via análise estática do APK v1.2026.013*
+*Endpoints extracted via static analysis of APK v1.2026.013*

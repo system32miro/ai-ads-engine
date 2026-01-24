@@ -344,4 +344,37 @@ export const migrations: Migration[] = [
       ADD COLUMN IF NOT EXISTS query_policy_reason_codes JSONB;
     `,
   },
+  {
+    id: 10,
+    name: "offer_sources",
+    sql: `
+      CREATE TABLE IF NOT EXISTS offer_sources (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        publisher_id TEXT REFERENCES publishers(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused')),
+        etag TEXT,
+        last_modified TEXT,
+        last_checked_at TIMESTAMPTZ,
+        last_ingested_at TIMESTAMPTZ,
+        last_ingested_count INTEGER,
+        last_error TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS offer_sources_publisher_id_idx ON offer_sources(publisher_id);
+      CREATE INDEX IF NOT EXISTS offer_sources_status_idx ON offer_sources(status);
+
+      -- Enforce unique source_id within a publisher.
+      CREATE UNIQUE INDEX IF NOT EXISTS offer_sources_unique_per_publisher_idx
+      ON offer_sources(publisher_id, source_id)
+      WHERE publisher_id IS NOT NULL;
+
+      -- Enforce unique source_id for global (network) sources.
+      CREATE UNIQUE INDEX IF NOT EXISTS offer_sources_unique_global_idx
+      ON offer_sources(source_id)
+      WHERE publisher_id IS NULL;
+    `,
+  },
 ];

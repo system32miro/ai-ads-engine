@@ -4,6 +4,7 @@ import type { DbPool } from "./db.js";
 import { getAdminKeyFromHeaders } from "./auth.js";
 import crypto from "node:crypto";
 import { hashApiKey } from "./publishers.js";
+import { detectFormat, ingestOffers, offersFromCsv, offersFromJson } from "./scripts/offers-ingest.js";
 
 export type AdminDeps = {
   config: AdsApiConfig;
@@ -80,6 +81,17 @@ function optionalIsoDate(value: unknown): string | null {
   const d = new Date(str);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
+}
+
+function requireUrlString(value: unknown, field: string): string {
+  const url = requireString(value, field);
+  try {
+    // eslint-disable-next-line no-new
+    new URL(url);
+  } catch {
+    throw new Error(`invalid_${field}_url`);
+  }
+  return url;
 }
 
 export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
@@ -835,6 +847,205 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps) {
         const res = await db.query("DELETE FROM creatives WHERE id = $1 RETURNING id", [id]);
         if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
         return reply.status(204).send();
+      });
+
+      // Offer sources (feed ingestion)
+      admin.get("/offer-sources", async (req) => {
+        const q = req.query as { publisherId?: string; status?: string };
+        const publisherId = typeof q.publisherId === "string" ? q.publisherId : null;
+        const status = typeof q.status === "string" ? q.status : null;
+
+        const res = await db.query(
+          `
+            SELECT
+              id::text,
+              publisher_id,
+              source_id,
+              url,
+              status,
+              etag,
+              last_modified,
+              last_checked_at,
+              last_ingested_at,
+              last_ingested_count,
+              last_error,
+              created_at,
+              updated_at
+            FROM offer_sources
+            WHERE
+              ($1::text IS NULL OR publisher_id = $1::text)
+              AND ($2::text IS NULL OR status = $2::text)
+            ORDER BY created_at DESC
+          `,
+          [publisherId, status],
+        );
+
+        return {
+          offerSources: res.rows.map((r) => ({
+            id: r.id as string,
+            publisherId: (r.publisher_id as string | null) ?? null,
+            scope: ((r.publisher_id as string | null) ?? null) ? "direct" : "network",
+            sourceId: r.source_id as string,
+            url: r.url as string,
+            status: r.status as string,
+            etag: (r.etag as string | null) ?? null,
+            lastModified: (r.last_modified as string | null) ?? null,
+            lastCheckedAt: (r.last_checked_at as Date | null)?.toISOString() ?? null,
+            lastIngestedAt: (r.last_ingested_at as Date | null)?.toISOString() ?? null,
+            lastIngestedCount: (r.last_ingested_count as number | null) ?? null,
+            lastError: (r.last_error as string | null) ?? null,
+            createdAt: (r.created_at as Date).toISOString(),
+            updatedAt: (r.updated_at as Date).toISOString(),
+          })),
+        };
+      });
+
+      admin.post("/offer-sources", async (req, reply) => {
+        try {
+          const body = requireObject(req.body);
+          const sourceId = requireString(body["sourceId"], "sourceId");
+          const url = requireUrlString(body["url"], "url");
+          const status = optionalString(body["status"]) ?? "active";
+          const publisherId = optionalNullableString(body, "publisherId");
+
+          if (!["active", "paused"].includes(status)) throw new Error("invalid_status");
+
+          const res = await db.query<{ id: string }>(
+            `
+              INSERT INTO offer_sources (publisher_id, source_id, url, status)
+              VALUES ($1, $2, $3, $4)
+              RETURNING id::text
+            `,
+            [publisherId === undefined ? null : publisherId, sourceId, url, status],
+          );
+
+          const id = res.rows[0]?.id;
+          return reply.status(201).send({ id });
+        } catch (err) {
+          const msg = String(err);
+          if (msg.includes("offer_sources_unique")) return reply.status(409).send({ error: "already_exists" });
+          return reply.status(400).send({ error: "invalid_request", message: msg });
+        }
+      });
+
+      admin.put("/offer-sources/:id", async (req, reply) => {
+        try {
+          const params = req.params as { id?: string };
+          const id = requireString(params.id, "id");
+          const body = requireObject(req.body);
+          const url = body["url"] !== undefined ? requireUrlString(body["url"], "url") : null;
+          const status = body["status"] !== undefined ? requireString(body["status"], "status") : null;
+          if (status !== null && !["active", "paused"].includes(status)) throw new Error("invalid_status");
+
+          const res = await db.query(
+            `
+              UPDATE offer_sources
+              SET
+                url = COALESCE($2::text, url),
+                status = COALESCE($3::text, status),
+                updated_at = now()
+              WHERE id = $1::uuid
+              RETURNING id
+            `,
+            [id, url, status],
+          );
+          if (res.rowCount === 0) return reply.status(404).send({ error: "not_found" });
+          return reply.send({ id });
+        } catch (err) {
+          return reply.status(400).send({ error: "invalid_request", message: String(err) });
+        }
+      });
+
+      admin.post("/offer-sources/:id/run", async (req, reply) => {
+        const params = req.params as { id?: string };
+        const id = params.id;
+        if (!id) return reply.status(400).send({ error: "invalid_request" });
+
+        const srcRes = await db.query<{
+          publisher_id: string | null;
+          source_id: string;
+          url: string;
+          status: string;
+          etag: string | null;
+          last_modified: string | null;
+        }>(
+          `
+            SELECT publisher_id, source_id, url, status, etag, last_modified
+            FROM offer_sources
+            WHERE id = $1::uuid
+          `,
+          [id],
+        );
+        const src = srcRes.rows[0];
+        if (!src) return reply.status(404).send({ error: "not_found" });
+
+        const now = new Date();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10_000);
+
+        try {
+          const headers: Record<string, string> = {};
+          if (src.etag) headers["if-none-match"] = src.etag;
+          if (src.last_modified) headers["if-modified-since"] = src.last_modified;
+
+          const res = await fetch(src.url, { signal: controller.signal, headers });
+          const etag = res.headers.get("etag");
+          const lastModified = res.headers.get("last-modified");
+
+          if (res.status === 304) {
+            await db.query(
+              `
+                UPDATE offer_sources
+                SET
+                  last_checked_at = $2::timestamptz,
+                  last_error = NULL,
+                  updated_at = now()
+                WHERE id = $1::uuid
+              `,
+              [id, now.toISOString()],
+            );
+            return reply.send({ id, status: "not_modified" });
+          }
+
+          if (!res.ok) throw new Error(`fetch_failed:${res.status}`);
+          const text = await res.text();
+          const format = detectFormat(src.url, text);
+          const offers = format === "csv" ? offersFromCsv(text) : offersFromJson(text);
+          await ingestOffers({ offers, sourceId: src.source_id, publisherId: src.publisher_id, db });
+
+          await db.query(
+            `
+              UPDATE offer_sources
+              SET
+                etag = COALESCE($2::text, etag),
+                last_modified = COALESCE($3::text, last_modified),
+                last_checked_at = $4::timestamptz,
+                last_ingested_at = $4::timestamptz,
+                last_ingested_count = $5::int,
+                last_error = NULL,
+                updated_at = now()
+              WHERE id = $1::uuid
+            `,
+            [id, etag, lastModified, now.toISOString(), offers.length],
+          );
+
+          return reply.send({ id, status: "ingested", offers: offers.length });
+        } catch (err) {
+          await db.query(
+            `
+              UPDATE offer_sources
+              SET
+                last_checked_at = $2::timestamptz,
+                last_error = $3::text,
+                updated_at = now()
+              WHERE id = $1::uuid
+            `,
+            [id, now.toISOString(), String(err)],
+          );
+          return reply.status(502).send({ error: "ingest_failed", message: String(err) });
+        } finally {
+          clearTimeout(timeout);
+        }
       });
 
       // Audit trail (decision → ads → events) by adsRequestId

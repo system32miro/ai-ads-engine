@@ -125,6 +125,285 @@ export function buildServer(deps: AdsApiDeps) {
 
   app.get("/healthz", async () => ({ ok: true }));
 
+  app.get("/v1/publisher/metrics", async (req, reply) => {
+    const publisherKey = getPublisherKeyFromHeaders(req.headers);
+    if (!publisherKey) return reply.status(401).send({ error: "missing_publisher_api_key" });
+    const pubAuth = await resolvePublisherAuthFromApiKey(db, publisherKey);
+    if (!pubAuth) return reply.status(401).send({ error: "invalid_publisher_api_key" });
+    // Least-privilege: metrics requires an explicit scope.
+    if (!pubAuth.scopes.includes("ads:metrics")) {
+      return reply.status(403).send({ error: "forbidden" });
+    }
+
+    const q = req.query as { hours?: string };
+    const hoursRaw = typeof q.hours === "string" ? Number(q.hours) : 24;
+    const hours = Number.isFinite(hoursRaw) ? Math.min(168, Math.max(1, Math.trunc(hoursRaw))) : 24;
+    const since = new Date(Date.now() - hours * 60 * 60 * 1000);
+
+    const publisherId = pubAuth.publisherId;
+
+    const decisionsAgg = await db.query<{ total: string; filled: string }>(
+      `
+        SELECT
+          COUNT(*)::text AS total,
+          COALESCE(SUM(CASE WHEN returned_ads > 0 THEN 1 ELSE 0 END), 0)::text AS filled
+        FROM ad_decisions
+        WHERE publisher_id = $1::text AND created_at >= $2::timestamptz
+      `,
+      [publisherId, since],
+    );
+    const decisionsTotal = Number(decisionsAgg.rows[0]?.total ?? "0");
+    const decisionsFilled = Number(decisionsAgg.rows[0]?.filled ?? "0");
+
+    const noFillReasonsAgg = await db.query<{ no_fill_reason: string | null; count: string }>(
+      `
+        SELECT no_fill_reason, COUNT(*)::text AS count
+        FROM ad_decisions
+        WHERE publisher_id = $1::text AND created_at >= $2::timestamptz AND returned_ads = 0
+        GROUP BY no_fill_reason
+        ORDER BY COUNT(*) DESC
+      `,
+      [publisherId, since],
+    );
+
+    const impressionsAgg = await db.query<{ count: string }>(
+      `
+        SELECT COUNT(*)::text AS count
+        FROM ad_impressions
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+      `,
+      [publisherId, since],
+    );
+    const clicksAgg = await db.query<{ count: string }>(
+      `
+        SELECT COUNT(*)::text AS count
+        FROM ad_clicks
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+      `,
+      [publisherId, since],
+    );
+    const conversionsAgg = await db.query<{ count: string }>(
+      `
+        SELECT COUNT(*)::text AS count
+        FROM ad_conversions
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+      `,
+      [publisherId, since],
+    );
+
+    const impressions = Number(impressionsAgg.rows[0]?.count ?? "0");
+    const clicks = Number(clicksAgg.rows[0]?.count ?? "0");
+    const conversions = Number(conversionsAgg.rows[0]?.count ?? "0");
+
+    const estSpendMicros = BigInt(impressions) * microsPerImpressionFromCpm(config.defaultCpmMicros);
+
+    const campaigns = await db.query(
+      `
+        WITH served AS (
+          SELECT DISTINCT campaign_id
+          FROM ad_decision_ads
+          WHERE publisher_id = $1::text AND created_at >= $2::timestamptz AND campaign_id IS NOT NULL
+        )
+        SELECT
+          c.id::text AS campaign_id,
+          c.name AS campaign_name,
+          c.source AS source,
+          c.status AS status,
+          a.id AS advertiser_id,
+          a.name AS advertiser_name,
+          COALESCE(i.impressions, 0)::int AS impressions,
+          COALESCE(k.clicks, 0)::int AS clicks,
+          COALESCE(v.conversions, 0)::int AS conversions
+        FROM served s
+        JOIN campaigns c ON c.id = s.campaign_id
+        JOIN advertisers a ON a.id = c.advertiser_id
+        LEFT JOIN (
+          SELECT campaign_id, COUNT(*) AS impressions
+          FROM ad_impressions
+          WHERE publisher_id = $1::text AND event_time >= $2::timestamptz AND campaign_id IS NOT NULL
+          GROUP BY campaign_id
+        ) i ON i.campaign_id = c.id
+        LEFT JOIN (
+          SELECT campaign_id, COUNT(*) AS clicks
+          FROM ad_clicks
+          WHERE publisher_id = $1::text AND event_time >= $2::timestamptz AND campaign_id IS NOT NULL
+          GROUP BY campaign_id
+        ) k ON k.campaign_id = c.id
+        LEFT JOIN (
+          SELECT campaign_id, COUNT(*) AS conversions
+          FROM ad_conversions
+          WHERE publisher_id = $1::text AND event_time >= $2::timestamptz AND campaign_id IS NOT NULL
+          GROUP BY campaign_id
+        ) v ON v.campaign_id = c.id
+        ORDER BY impressions DESC, clicks DESC, c.created_at DESC
+      `,
+      [publisherId, since],
+    );
+
+    const adUnitsMap = new Map<
+      string,
+      { adUnitId: string; requests: number; filled: number; impressions: number; clicks: number; conversions: number }
+    >();
+
+    const decisionsByAdUnit = await db.query<{ ad_unit_id: string | null; total: string; filled: string }>(
+      `
+        SELECT
+          ad_unit_id,
+          COUNT(*)::text AS total,
+          COALESCE(SUM(CASE WHEN returned_ads > 0 THEN 1 ELSE 0 END), 0)::text AS filled
+        FROM ad_decisions
+        WHERE publisher_id = $1::text AND created_at >= $2::timestamptz
+        GROUP BY ad_unit_id
+      `,
+      [publisherId, since],
+    );
+    for (const row of decisionsByAdUnit.rows) {
+      const adUnitId = row.ad_unit_id ?? "(unknown)";
+      adUnitsMap.set(adUnitId, {
+        adUnitId,
+        requests: Number(row.total ?? "0"),
+        filled: Number(row.filled ?? "0"),
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+      });
+    }
+
+    const impressionsByAdUnit = await db.query<{ ad_unit_id: string | null; count: string }>(
+      `
+        SELECT ad_unit_id, COUNT(*)::text AS count
+        FROM ad_impressions
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+        GROUP BY ad_unit_id
+      `,
+      [publisherId, since],
+    );
+    for (const row of impressionsByAdUnit.rows) {
+      const adUnitId = row.ad_unit_id ?? "(unknown)";
+      const cur = adUnitsMap.get(adUnitId) ?? {
+        adUnitId,
+        requests: 0,
+        filled: 0,
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+      };
+      cur.impressions = Number(row.count ?? "0");
+      adUnitsMap.set(adUnitId, cur);
+    }
+
+    const clicksByAdUnit = await db.query<{ ad_unit_id: string | null; count: string }>(
+      `
+        SELECT ad_unit_id, COUNT(*)::text AS count
+        FROM ad_clicks
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+        GROUP BY ad_unit_id
+      `,
+      [publisherId, since],
+    );
+    for (const row of clicksByAdUnit.rows) {
+      const adUnitId = row.ad_unit_id ?? "(unknown)";
+      const cur = adUnitsMap.get(adUnitId) ?? {
+        adUnitId,
+        requests: 0,
+        filled: 0,
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+      };
+      cur.clicks = Number(row.count ?? "0");
+      adUnitsMap.set(adUnitId, cur);
+    }
+
+    const conversionsByAdUnit = await db.query<{ ad_unit_id: string | null; count: string }>(
+      `
+        SELECT ad_unit_id, COUNT(*)::text AS count
+        FROM ad_conversions
+        WHERE publisher_id = $1::text AND event_time >= $2::timestamptz
+        GROUP BY ad_unit_id
+      `,
+      [publisherId, since],
+    );
+    for (const row of conversionsByAdUnit.rows) {
+      const adUnitId = row.ad_unit_id ?? "(unknown)";
+      const cur = adUnitsMap.get(adUnitId) ?? {
+        adUnitId,
+        requests: 0,
+        filled: 0,
+        impressions: 0,
+        clicks: 0,
+        conversions: 0,
+      };
+      cur.conversions = Number(row.count ?? "0");
+      adUnitsMap.set(adUnitId, cur);
+    }
+
+    const campaignsOut = campaigns.rows.map((r) => {
+      const advertiserId = r.advertiser_id as string;
+      let inventorySourceId: string | null = null;
+      if (advertiserId.startsWith(`pub_${publisherId}_`)) {
+        const rest = advertiserId.slice(`pub_${publisherId}_`.length);
+        const idx = rest.indexOf("_");
+        if (idx > 0) inventorySourceId = rest.slice(0, idx);
+      } else if (advertiserId.startsWith("net_")) {
+        const rest = advertiserId.slice("net_".length);
+        const idx = rest.indexOf("_");
+        if (idx > 0) inventorySourceId = rest.slice(0, idx);
+      }
+
+      const imp = Number(r.impressions ?? 0);
+      const clk = Number(r.clicks ?? 0);
+      const conv = Number(r.conversions ?? 0);
+      const spendMicros = BigInt(imp) * microsPerImpressionFromCpm(config.defaultCpmMicros);
+
+      return {
+        campaignId: r.campaign_id as string,
+        campaignName: r.campaign_name as string,
+        source: r.source as string,
+        status: r.status as string,
+        inventorySourceId,
+        advertiserId,
+        advertiserName: r.advertiser_name as string,
+        impressions: imp,
+        clicks: clk,
+        conversions: conv,
+        ctr: imp > 0 ? clk / imp : 0,
+        estimatedSpendMicros: spendMicros.toString(),
+      };
+    });
+
+    return reply.send({
+      publisherId,
+      windowHours: hours,
+      since: since.toISOString(),
+      decisions: {
+        total: decisionsTotal,
+        filled: decisionsFilled,
+        fillRate: decisionsTotal > 0 ? decisionsFilled / decisionsTotal : 0,
+      },
+      events: {
+        impressions,
+        clicks,
+        conversions,
+        ctr: impressions > 0 ? clicks / impressions : 0,
+      },
+      estimatedSpend: {
+        cpmMicros: config.defaultCpmMicros.toString(),
+        estimatedSpendMicros: estSpendMicros.toString(),
+      },
+      noFillReasons: noFillReasonsAgg.rows.map((r) => ({
+        reason: (r.no_fill_reason as string | null) ?? "(unknown)",
+        count: Number(r.count ?? "0"),
+      })),
+      campaigns: campaignsOut,
+      adUnits: Array.from(adUnitsMap.values()).map((u) => ({
+        ...u,
+        fillRate: u.requests > 0 ? u.filled / u.requests : 0,
+        ctr: u.impressions > 0 ? u.clicks / u.impressions : 0,
+      })),
+    });
+  });
+
   app.post("/v1/ads/decide", async (req, reply) => {
     const publisherKey = getPublisherKeyFromHeaders(req.headers);
     if (!publisherKey) return reply.status(401).send({ error: "missing_publisher_api_key" });

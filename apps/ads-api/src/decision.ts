@@ -19,15 +19,12 @@ function isCommercialQuery(query: string): boolean {
   const q = query.toLowerCase();
   const patterns = [
     "best",
-    "melhor",
-    "comprar",
     "buy",
     "price",
-    "preço",
     "review",
     "vs ",
-    "comparar",
-    "onde comprar",
+    "compare",
+    "where to buy",
     "recomend",
   ];
   return patterns.some((p) => q.includes(p));

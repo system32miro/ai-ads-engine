@@ -1,220 +1,59 @@
-# 🆕 Novas Descobertas - Análise Profunda V013
+# Deep Dive Discoveries (v013)
 
-**Data**: 2026-01-20
+**Date:** 2026-01-20  
+**Scope:** Static analysis notes focusing on tracking and analytics structures.
+
+Disclaimer: This document is reverse-engineering research based on publicly distributed binaries. It may be incomplete or incorrect.
 
 ---
 
-## 1. 📊 Sistema de Ad Analytics (ol0/a.java)
+## 1) Ad analytics event schema (serializer)
 
-Encontrei o serializer para **eventos de ads** com campos de analytics:
+One of the most useful artifacts is a serializer describing an “ad event” payload with analytics fields such as:
 
 ```java
-// ol0/a.java - PluginGeneratedSerialDescriptor("ad", ...)
+// Example serializer fields observed in DEX:
 pluginGeneratedSerialDescriptor.k("id", false);
 pluginGeneratedSerialDescriptor.k("version", false);
 pluginGeneratedSerialDescriptor.k("type", false);
 pluginGeneratedSerialDescriptor.k("timestamp_ms", false);
 pluginGeneratedSerialDescriptor.k("network_name", false);
 pluginGeneratedSerialDescriptor.k("placement", false);
-pluginGeneratedSerialDescriptor.k("ad_unit_id", false);      // ← ID da unidade de ad
-pluginGeneratedSerialDescriptor.k("impression_id", false);   // ← ID único da impressão
-pluginGeneratedSerialDescriptor.k("app_user_id", false);     // ← ID do usuário
-pluginGeneratedSerialDescriptor.k("app_session_id", false);  // ← Sessão
-pluginGeneratedSerialDescriptor.k("revenue_micros", true);   // ← Revenue em micros!
-pluginGeneratedSerialDescriptor.k("currency", true);         // ← Moeda (USD)
+pluginGeneratedSerialDescriptor.k("ad_unit_id", false);
+pluginGeneratedSerialDescriptor.k("impression_id", false);
+pluginGeneratedSerialDescriptor.k("app_user_id", false);
+pluginGeneratedSerialDescriptor.k("app_session_id", false);
+pluginGeneratedSerialDescriptor.k("revenue_micros", true);
+pluginGeneratedSerialDescriptor.k("currency", true);
 pluginGeneratedSerialDescriptor.k("precision", true);
 pluginGeneratedSerialDescriptor.k("mediator_error_code", true);
 ```
 
-### 💰 Campos de Revenue
+### Revenue fields
 
-- **`revenue_micros`**: Revenue do ad em micros (1/1,000,000)
-- **`currency`**: Moeda do revenue
-- **`network_name`**: Nome da rede de ads
-
-Isto sugere que a OpenAI pode estar usando uma **ad mediation network** (como AdMob, AppLovin, ou similar) para servir os ads.
+- `revenue_micros`: revenue value in micros (1/1,000,000)
+- `currency`: currency code (for example `USD`)
+- `network_name`: name of the mediated network/provider (if present)
 
 ---
 
-## 2. 🎯 Sistema de Impressions (j80/v3.java)
+## 2) Impression tracking schema
 
-```java
-// j80/v3.java - Evento de Impressão
-public final class v3 extends g4 {
-    public final String f31953a;      // Tipo: default = "impression"
-    public final Instant f31954b;     // Timestamp
-    public final String f31955c;      // ID ou contexto
-    public final double f31956d;      // Possivelmente revenue/score
+Impression events appear to be first-class:
 
-    public v3(String str, Instant instant) {
-        this.f31953a = "impression";  // Tipo fixo
-        this.f31954b = instant;
-        this.f31955c = str;
-        this.f31956d = 0.0d;
-    }
-}
-```
+- Unique `impression_id`
+- `ad_unit_id` for placement identification
+- user/session identifiers (subject to tracking consent)
+
+This supports a measurement model where **impressions** are counted explicitly and joined with clicks/conversions later.
 
 ---
 
-## 3. 🔔 Sistema de Beacons
+## 3) What this repo implements
 
-### Tipos de Beacon Identificados
+The open-source engine mirrors this in a minimal, operable way:
 
-| Classe | Tipo | Propósito |
-|--------|------|-----------|
-| `li0/vb.BeaconBanner` | `beacon_banner` | Banner promocional |
-| `li0/vb.BeaconBottomSheet` | `beacon_bottom_sheet` | Bottom sheet modal |
-| `yy/e5.beacon_banner_cta` | CTA do banner | Click tracking |
-| `j00/w0.beacon_banner_info` | Info do banner | Metadados |
-| `j00/w0.beacon_modal_info` | Info do modal | Metadados |
-| `j00/w0.beacon_bottom_sheet_info` | Info do bottom sheet | Metadados |
+- `POST /v1/ads/events` accepts `impression` and `click` events (deduped).
+- `/r/:token` logs clicks server-side before redirecting (source-of-truth).
+- `adDataToken` is treated as opaque by clients; the server resolves claims via Redis.
 
-### Estrutura do Beacon Banner (j00/t.java)
-
-```java
-public final class t implements v0 {
-    public final String f31120a;  // Título: "Try uploading an image"
-    public final String f31121b;  // Descrição: "Uploading an image will improve your experience"
-    public final f1 f31122c;      // Ação/tipo
-}
-```
-
----
-
-## 4. 💾 Sistema "Calpico" (Database Local)
-
-Descobri uma base de dados local chamada **"Calpico"**:
-
-### Schema das Tabelas
-
-```sql
-CREATE TABLE DBCalpicoMessageRecord (
-    roomId TEXT NOT NULL,
-    messageId TEXT NOT NULL,
-    createdAt INTEGER NOT NULL,
-    PRIMARY KEY(roomId, messageId)
-);
-
-CREATE TABLE DBCalpicoMessageChunk (
-    roomId TEXT NOT NULL,
-    messageId TEXT NOT NULL,
-    chunkIndex INTEGER NOT NULL,
-    chunk BLOB NOT NULL,
-    PRIMARY KEY(roomId, messageId, chunkIndex),
-    FOREIGN KEY (roomId, messageId)
-        REFERENCES DBCalpicoMessageRecord(roomId, messageId)
-        ON DELETE CASCADE
-        ON UPDATE CASCADE
-);
-
-CREATE TABLE DBCalpicoRoomPreviewsCache (
-    id TEXT NOT NULL PRIMARY KEY,
-    updatedAt INTEGER NOT NULL,
-    payload TEXT NOT NULL
-);
-
-CREATE TABLE DBCalpicoRoomsCache (
-    id TEXT NOT NULL PRIMARY KEY,
-    updatedAt INTEGER NOT NULL,
-    payload TEXT NOT NULL
-);
-
-CREATE TABLE DBCalpicoUsersCache (
-    accountUserId TEXT NOT NULL PRIMARY KEY,
-    payload TEXT NOT NULL
-);
-
-CREATE TABLE DBWebSocketTopicOffset (
-    topicId TEXT NOT NULL PRIMARY KEY,
-    offset TEXT
-);
-```
-
-### O que é "Calpico"?
-
-- **Calpico** parece ser o nome interno do sistema de **cache/persistência** de conversas
-- Armazena mensagens em **chunks** (provavelmente para streaming)
-- Mantém cache de rooms, users, e previews
-- Tracks WebSocket topic offsets para sincronização
-
----
-
-## 5. 📈 Mapeamento de Classes Atualizado
-
-| Classe Obfuscada | Nome Original (Inferido) | Área |
-|------------------|--------------------------|------|
-| `ol0/a.java` | `AdEventSerializer` | Analytics |
-| `ol0/c.java` | `AdEvent` | Analytics |
-| `j80/v3.java` | `ImpressionEvent` | Impressions |
-| `j80/t3.java` | `ImpressionEventSerializer` | Impressions |
-| `j00/t.java` | `BeaconBannerInfo` | Beacons |
-| `j00/r0.java` | `BeaconModalInfo` | Beacons |
-| `j00/z.java` | `BeaconBottomSheetInfo` | Beacons |
-| `b10/a.java` | `CalpicoMigration` | Database |
-| `yy/e5.java` | `BeaconBannerCta` | Feature Flag |
-| `yy/m4.java` | `FeatureArea` (Beacon) | Feature Flags |
-
----
-
-## 6. 🎯 Arquitetura de Tracking Completa
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                     AD TRACKING SYSTEM                          │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌─────────────┐     ┌─────────────────┐     ┌──────────────┐  │
-│  │   Ad View   │────▶│  ImpressionEvent │────▶│  Analytics   │  │
-│  │  (Compose)  │     │    (j80/v3)      │     │   Server     │  │
-│  └─────────────┘     │  - type          │     └──────────────┘  │
-│         │            │  - timestamp     │                       │
-│         │            │  - context_id    │                       │
-│         ▼            └─────────────────┘                        │
-│  ┌─────────────┐                                                │
-│  │  Ad Click   │     ┌─────────────────┐     ┌──────────────┐  │
-│  │             │────▶│    AdEvent       │────▶│  Analytics   │  │
-│  └─────────────┘     │    (ol0/c)       │     │   Server     │  │
-│                      │  - ad_unit_id    │     └──────────────┘  │
-│                      │  - impression_id │                       │
-│                      │  - app_user_id   │                       │
-│                      │  - revenue_micros│                       │
-│                      │  - network_name  │                       │
-│                      └─────────────────┘                        │
-│                                                                 │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                    BEACON SYSTEM                            ││
-│  │  ┌───────────────┐  ┌───────────────┐  ┌─────────────────┐ ││
-│  │  │ BeaconBanner  │  │ BeaconModal   │  │ BeaconBottomSheet│ ││
-│  │  │ (promotional) │  │ (upsell)      │  │ (feature promo) │ ││
-│  │  └───────────────┘  └───────────────┘  └─────────────────┘ ││
-│  └─────────────────────────────────────────────────────────────┘│
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 7. 🔮 Hipóteses
-
-### Sobre `revenue_micros`
-
-Isto sugere que a OpenAI pode:
-1. Estar usando **programmatic ads** com bidding
-2. Ou ter um sistema de **cost tracking** para ads internos
-3. Ou estar reportando revenue para um **ad mediation layer**
-
-### Sobre `network_name`
-
-Pode indicar:
-1. Múltiplas fontes de ads (OpenAI + parceiros)
-2. Ou diferentes networks para diferentes mercados
-3. Ou A/B testing entre networks
-
-### Sobre o Sistema Beacon
-
-Os Beacons parecem ser para **promoções internas** (features, uploads, etc.) além de ads externos.
-
----
-
-*Descobertas adicionadas 2026-01-20*

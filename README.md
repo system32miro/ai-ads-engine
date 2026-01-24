@@ -1,10 +1,54 @@
 # AI Ads Engine (Bazaar-style)
 
-Ads como **conteúdo estruturado** (ex.: `bazaar_content`) para experiências de chat: o servidor decide, o cliente só renderiza.
+Ads as **structured content** (for example `bazaar_content`) for chat and agent experiences: the server decides; the client renders.
 
-## Quick start
+This repo is an implementation-oriented, LLM-agnostic ads stack inspired by the "Bazaar" pattern discovered in client-side reverse engineering work (see `docs/`). It is not affiliated with OpenAI.
 
-Pré‑requisitos: Node.js (>=20), `pnpm`, Docker (opcional).
+## What's unique
+
+- **Ads are not model text**: ads ship as `bazaar_content` so UIs can render and label them without "prompt blending".
+- **Click is source-of-truth**: `/r/:token` logs the click server-side before a `302`, then the client can merge metadata via `POST /v1/ads/events`.
+- **Multi-tenant by default**: inventory is scoped by `publisher_id` (direct) with an optional global `network` fallback.
+- **Auditable decisions**: debug/audit trail supports no-fill reasons, policy reasons, and per-ad reason codes.
+- **Bootstrappable supply**: ingest offers from JSON/CSV/URL into normalized inventory, plus scheduled ingestion via `ads-worker`.
+
+## Architecture
+
+### System Overview
+
+The AI Ads Engine follows a clear separation: the server makes all ad decisions, the client only renders structured content.
+
+![Complete Architecture](docs/diagrams/Complete%20Architecture.png)
+
+### Ads Decision Flow
+
+When a request arrives, the system evaluates eligibility (user tier, geography, feature flags), matches relevant ads, and returns them as structured `bazaar_content`:
+
+![Ads Decision Flow](docs/diagrams/ads-decision.png)
+
+### Data Flow
+
+The complete data flow from user query to ad impression tracking:
+
+![Data Flow](docs/diagrams/DataFlow.png)
+
+### Data Model
+
+Ads are structured as `SearchAdsCarousel` containing multiple `SearchAd` entries, each with targeting, creative content, and tracking tokens:
+
+![Data Model](docs/diagrams/DataModel.png)
+
+### Tracking System
+
+Impressions and clicks are tracked via a beacon system with full attribution:
+
+![Tracking System](docs/diagrams/tracking-system.png)
+
+> For more detailed architecture diagrams, see [`docs/architecture/`](docs/architecture/) and [`docs/diagrams/`](docs/diagrams/).
+
+## Quick start (local)
+
+Prereqs: Node.js (>=20), `pnpm`, Docker (optional but recommended).
 
 ```bash
 pnpm install
@@ -14,129 +58,173 @@ pnpm build
 pnpm -C apps/ads-api start
 ```
 
-Nota: o `docker-compose.yml` expõe o Postgres em `localhost:5433` (para evitar conflito comum com `5432`). Ajusta `DATABASE_URL` no `.env` se precisares de outra porta.
+Note: `docker-compose.yml` exposes Postgres on `localhost:5433` to avoid the common `5432` conflict. Update `DATABASE_URL` in `.env` if you need a different port.
+
+## Quick demo (one command)
+
+On macOS/Linux:
+
+```bash
+bash scripts/demo.sh
+```
+
+This starts Postgres/Redis (Docker), builds the monorepo, runs `ads-api`, and launches the Vite demo UI.
 
 ## Tenancy (publisher keys)
 
-O `ads-api` serve inventory **direct** por `publisher` (e pode usar inventory **network** global como fallback). Para fazer `POST /v1/ads/decide`, inclui sempre:
+`ads-api` serves **direct** inventory per publisher and can use global **network** inventory as fallback. For `POST /v1/ads/decide`, always include:
 
-- Header: `x-publisher-api-key: <pub_…>`
+- Header: `x-publisher-api-key: <pub_...>`
 
-No modo local, define `DEMO_PUBLISHER_API_KEY` no `.env` (o `seed` cria a key para o publisher `demo`).
+For local dev, set `DEMO_PUBLISHER_API_KEY` in `.env` (seed will upsert the key for publisher `demo`).
 
-Nota: o `seed` também cria um campaign **network** global (publisher_id `NULL`) para que publishers novos tenham ads mesmo sem inventário direct.
+## Key lifecycle (admin)
 
-### Rotação / revogação de keys (admin)
+- List keys: `GET /v1/admin/publishers/:id/keys`
+- Create key: `POST /v1/admin/publishers/:id/keys` (returns `{ apiKey }` once)
+- Revoke: `POST /v1/admin/publishers/:id/keys/:keyId/revoke`
+- Unrevoke (dev): `POST /v1/admin/publishers/:id/keys/:keyId/unrevoke`
 
-- Listar keys: `GET /v1/admin/publishers/:id/keys`
-- Criar key: `POST /v1/admin/publishers/:id/keys` (retorna `{ apiKey }` uma única vez)
-- Revogar: `POST /v1/admin/publishers/:id/keys/:keyId/revoke`
-- Reativar (dev): `POST /v1/admin/publishers/:id/keys/:keyId/unrevoke`
+Supported scopes (MVP):
 
-Uma key revogada deixa imediatamente de funcionar em `POST /v1/ads/decide` (e o gateway deixa de conseguir injetar ads).
+- `ads:decide` (serve ads via `POST /v1/ads/decide`)
+- `ads:metrics` (read reporting via `GET /v1/publisher/metrics`)
 
-## Smoke test
+## Smoke tests
 
-Com Postgres/Redis a correr e `.env` configurado:
+With Postgres/Redis running and `.env` configured:
 
 ```bash
 pnpm -C apps/ads-api smoke
+pnpm -C apps/llm-gateway smoke
+pnpm -C packages/sdk smoke
+pnpm -C packages/react smoke
+pnpm -C apps/ads-worker smoke
 ```
 
-Valida o fluxo `decide → impression → click → /r/:token` e garante que clicks não são duplicados.
+## Supply bootstrap (offers)
 
-## Inventory bootstrap (offers)
-
-Para popular inventário `network` (publisher_id `NULL`) a partir de um catálogo (JSON/CSV):
+Populate **network** inventory (global, `publisher_id = NULL`) from a catalog (JSON/CSV):
 
 ```bash
 pnpm -C apps/ads-api offers:ingest -- --file offers/offers.json --source-id local_json
 pnpm -C apps/ads-api offers:ingest -- --file offers/offers.csv --source-id local_csv
 ```
 
-Também suporta ingest via URL (JSON/CSV), por exemplo:
+Populate **direct** inventory (scoped by publisher) by adding `--publisher-id`:
+
+```bash
+pnpm -C apps/ads-api offers:ingest -- --file offers/offers.json --source-id my_feed --publisher-id demo
+```
+
+URL ingestion (JSON/CSV) is also supported:
 
 ```bash
 pnpm -C apps/ads-api offers:ingest -- --url https://example.com/offers.json --source-id partner_x
 ```
 
-- O script faz upsert idempotente e marca como `archived` as ofertas removidas do catálogo (soft-delete).
-- CSV: `keywords` deve usar `|` como separador dentro da célula.
-- `--file` pode ser relativo ao workspace root (ex.: `offers/offers.json`) ou ao diretório do package (ex.: `../../offers/offers.json`).
+Notes:
+- Ingestion is idempotent (upserts) and soft-deletes missing offers by marking them `archived`.
+- CSV uses `|` as the `keywords` delimiter inside a cell.
+- `--file` can be relative to the workspace root (for example `offers/offers.json`).
 
-Para validar rapidamente (requer Postgres/Redis + `.env`):
+To validate quickly:
 
 ```bash
 pnpm -C apps/ads-api offers:smoke
 ```
 
-## Observabilidade
+## Offer sources (scheduled ingestion)
 
-- JSON (admin): `GET /v1/admin/metrics?hours=1` (requer `x-admin-api-key`)
+To make ingestion operational, `ads-api` exposes offer sources (admin) and `ads-worker` runs scheduled ingestion:
+
+- Create source (global/network): `POST /v1/admin/offer-sources` with `{ sourceId, url }`
+- Create source (direct per publisher): `{ sourceId, url, publisherId: "demo" }`
+- Run now: `POST /v1/admin/offer-sources/:id/run`
+- List: `GET /v1/admin/offer-sources?status=active`
+
+Run the scheduler:
+
+```bash
+pnpm -C apps/ads-worker start
+```
+
+Worker endpoints:
+
+- `GET http://localhost:8790/healthz`
+- `GET http://localhost:8790/metrics`
+
+Disable worker HTTP with `WORKER_PORT=-1`.
+
+## Observability
+
+- JSON (admin): `GET /v1/admin/metrics?hours=1` (requires `x-admin-api-key`)
+- JSON (publisher): `GET /v1/publisher/metrics?hours=1` (requires `x-publisher-api-key`)
 - Prometheus:
   - `ads-api`: `GET http://localhost:8787/metrics`
   - `llm-gateway`: `GET http://localhost:8788/metrics`
+  - `ads-worker`: `GET http://localhost:8790/metrics`
 
 ## Rate limiting
 
-Rate limiting é feito via Redis e é configurável por env:
+Redis-based and configurable via env:
 
-- `ADS_RATE_LIMIT_DECIDE_PER_MIN` (por `publisher_id`)
-- `ADS_RATE_LIMIT_EVENTS_PER_MIN` (por IP; incrementa por batch size)
-- `ADS_RATE_LIMIT_REDIRECT_PER_MIN` (por IP)
-- `GATEWAY_RATE_LIMIT_PER_MIN` (por publisher key quando presente, senão por IP)
+- `ADS_RATE_LIMIT_DECIDE_PER_MIN` (by `publisher_id`)
+- `ADS_RATE_LIMIT_EVENTS_PER_MIN` (by IP; increments by batch size)
+- `ADS_RATE_LIMIT_REDIRECT_PER_MIN` (by IP)
+- `GATEWAY_RATE_LIMIT_PER_MIN` (by publisher key when present, otherwise IP)
 
 ## CORS (browser)
 
-Para chamadas a partir de browsers, configura allowlists (CSV):
+For browser calls, configure allowlists (comma-separated):
 
 - `ADS_CORS_ORIGINS` (ads-api)
 - `GATEWAY_CORS_ORIGINS` (llm-gateway)
 
-Dica: requests server-to-server não usam `Origin` e não são bloqueados por CORS. Usa `*` apenas em dev.
+Server-to-server requests do not use `Origin` and are not blocked by CORS. Use `*` only for local dev.
 
-## Policy / “Why this ad?” (MVP)
+## Policy / "Why this ad?" (MVP)
 
-- O `ads-api` aplica um policy gate simples (blocklist de keywords/domínios/categorias + URL scheme allowlist).
-- Se `ADS_INCLUDE_DEBUG_INFO=true`, a resposta inclui `bazaar_content.__debug_info` com `decisionReasonCodes` e detalhes do policy.
-- Em modo debug, decisões **no-fill** retornam `bazaar_content` com `ads_content: null` (para anexar `__debug_info` sem servir ads).
+- `ads-api` applies a basic policy gate (blocked keywords/domains/categories + URL scheme allowlist).
+- If `ADS_INCLUDE_DEBUG_INFO=true`, responses include `bazaar_content.__debug_info` with decision and policy details.
+- In debug mode, no-fill decisions return `bazaar_content` with `ads_content: null` so debug info can still be attached.
 - Audit endpoints (admin):
-  - `GET /v1/admin/audit/ads-request/:adsRequestId` devolve decision + ads servidos + events
-  - `GET /v1/admin/audit/request/:requestId` funciona também para decisões no-fill (sem `adsRequestId`)
+  - `GET /v1/admin/audit/ads-request/:adsRequestId` returns decision + served ads + events
+  - `GET /v1/admin/audit/request/:requestId` also works for no-fill decisions (no `adsRequestId`)
 
 ## No-fill reasons (ops)
 
-Quando não há ads, o sistema regista o motivo:
+When no ads are returned:
 
 - Prometheus: `ads_no_fill_total{reason=...,surface=...,tier=...,ad_unit_id=...}`
-- Admin: `GET /v1/admin/metrics?hours=1` inclui `noFillReasons[]`
+- Admin: `GET /v1/admin/metrics?hours=1` includes `noFillReasons[]`
 
-### Query policy reason codes (debug/audit)
-
-Quando o policy bloqueia a query, o audit/debug inclui reason codes específicos, por exemplo:
+When policy blocks a query, debug/audit includes specific reason codes, for example:
 
 - `blocked_keyword:casino`
 - `blocked_category:gambling`
 
-## Conversões (MVP)
+## Conversions (MVP)
 
-- `POST /v1/ads/conversions` (requer `x-admin-api-key`) para registar conversões e fazer atribuição por `clickId` dentro da janela `ADS_ATTRIBUTION_WINDOW_DAYS`.
+- `POST /v1/ads/conversions` (requires `x-admin-api-key`) records conversions and attributes by `clickId` within `ADS_ATTRIBUTION_WINDOW_DAYS`.
 
-## Consentimento & privacidade (MVP)
+## Consent & privacy (MVP)
 
-- Quando `consent.tracking=false`, o sistema evita guardar identificadores de utilizador (ex.: não inclui `stableIdHash` em tokens/eventos) e ignora frequency capping por user.
+- When `consent.tracking=false`, the system avoids storing user identifiers (for example it does not include `stableIdHash` in tokens/events) and skips user-level frequency capping.
 
 ## Packages
 
-- `apps/ads-api`: Decision API + event ingestion + redirect de click.
-- `apps/demo-web`: demo (React) para renderizar `SearchAdsCarousel`.
-- `packages/contracts`: tipos + schemas do payload e eventos.
-- `packages/sdk`: SDK TypeScript (Node/browser) para `decide` e `events`.
-- `packages/react`: componentes React (carousel + tracking).
+- `apps/ads-api`: decision API + event ingestion + click redirect
+- `apps/demo-web`: React demo that renders `SearchAdsCarousel`
+- `apps/llm-gateway`: OpenAI-compatible `/v1/chat/completions` proxy that can attach `bazaar_content`
+- `apps/ads-worker`: scheduled ingestion for offer sources
+- `packages/contracts`: Zod schemas as source-of-truth
+- `packages/sdk`: TypeScript client for `decide` + `events`
+- `packages/react`: React carousel renderer + viewability tracking
 
 ## Docs
 
-- `docs/guides/AI_ADS_ENGINE_MVP.md`: design do MVP.
+- `docs/guides/AI_ADS_ENGINE_MVP.md`: implementation design guide
 
 ## Demo (web)
 
@@ -144,19 +232,19 @@ Quando o policy bloqueia a query, o audit/debug inclui reason codes específicos
 pnpm -C apps/demo-web dev
 ```
 
-Nota: o demo usa `VITE_PUBLISHER_API_KEY` para chamar `POST /v1/ads/decide`.
+The demo uses `VITE_PUBLISHER_API_KEY` to call `POST /v1/ads/decide`.
 
 ## LLM Gateway (Chat Completions)
 
-O `apps/llm-gateway` é um proxy compatível com `/v1/chat/completions` que pode anexar `bazaar_content` (ads) em `search/browse`.
+Start the gateway:
 
 ```bash
 pnpm -C apps/llm-gateway start
 ```
 
-Para testar sem provider real, define `LLM_UPSTREAM_BASE_URL=mock` no `.env`.
+For local testing without a real provider, set `LLM_UPSTREAM_BASE_URL=mock` in `.env`.
 
-Exemplo (non-stream):
+Example (non-stream):
 
 ```bash
 curl -s http://localhost:8788/v1/chat/completions \
@@ -175,4 +263,16 @@ curl -s http://localhost:8788/v1/chat/completions \
 JSON
 ```
 
-Exemplo (stream): adiciona `"stream": true` e confirma que o gateway injeta um chunk final com `bazaar_content` antes de `data: [DONE]`.
+Example (stream): add `"stream": true` and verify the gateway injects a final chunk containing `bazaar_content` before `data: [DONE]`.
+
+## Contributing
+
+See `CONTRIBUTING.md`.
+
+## Security
+
+See `SECURITY.md`.
+
+## License
+
+MIT — see `LICENSE`.

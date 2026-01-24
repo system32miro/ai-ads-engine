@@ -1,11 +1,11 @@
-# 🏗️ OpenAI ChatGPT Ads Architecture - Diagramas
+# OpenAI ChatGPT Ads Architecture - Diagrams
 
-**Gerado a partir de engenharia reversa do APK Android**  
-**Data**: 2026-01-20
+**Generated from reverse engineering of the Android APK**  
+**Date**: 2026-01-20
 
 ---
 
-## 1. Arquitetura Geral
+## 1. High-level Architecture
 
 ```mermaid
 ---
@@ -71,7 +71,7 @@ flowchart TB
 
 ---
 
-## 2. Fluxo de Decisão de Ads
+## 2. Ads Decision Flow
 
 ```mermaid
 ---
@@ -100,7 +100,7 @@ flowchart TD
 
 ---
 
-## 3. Estrutura de Dados (Class Diagram)
+## 3. Data Structure (Class Diagram)
 
 ```mermaid
 ---
@@ -156,7 +156,7 @@ classDiagram
 
 ---
 
-## 4. Integração na Mensagem
+## 4. Message Integration
 
 ```mermaid
 ---
@@ -165,9 +165,9 @@ title: Message Content Structure
 flowchart LR
     subgraph Message["💬 Message"]
         direction TB
-        Text["Content.Markdown<br/>'Recomendo estes laptops...'"]
-        Ads["Content.BazaarContent<br/>🏷️ Patrocinado"]
-        Product["Content.Product<br/>Produto referenciado"]
+        Text["Content.Markdown<br/>'Here are my recommendations...'"]
+        Ads["Content.BazaarContent<br/>🏷️ Sponsored"]
+        Product["Content.Product<br/>Referenced product"]
     end
     
     subgraph AdsCarousel["🎠 SearchAdsCarousel"]
@@ -183,7 +183,7 @@ flowchart LR
 
 ---
 
-## 5. Sistema de Tracking (Sequence Diagram)
+## 5. Tracking System (Sequence Diagram)
 
 ```mermaid
 ---
@@ -216,7 +216,7 @@ sequenceDiagram
 
 ---
 
-## 6. Arquitetura de Sistema Completa
+## 6. Complete System Architecture
 
 ```mermaid
 ---
@@ -301,7 +301,7 @@ flowchart TB
 
 ---
 
-## 7. Timeline de Implementação
+## 7. Implementation Timeline
 
 ```mermaid
 ---
@@ -328,7 +328,7 @@ timeline
 
 ---
 
-## 8. Componentes por Camada
+## 8. Layered Components
 
 ```mermaid
 ---
@@ -366,7 +366,7 @@ flowchart LR
 
 ---
 
-## 9. Tipos de Conteúdo na Conversa
+## 9. Conversation Content Types
 
 ```mermaid
 ---
@@ -396,7 +396,7 @@ flowchart TB
 
 ---
 
-## 10. Fluxo de Checkout (Commerce)
+## 10. Checkout Flow (Commerce)
 
 ```mermaid
 ---
@@ -426,15 +426,15 @@ sequenceDiagram
 
 ---
 
-## Como Visualizar
+## How to View
 
-Para visualizar estes diagramas, podes:
+To render these diagrams, you can:
 
-1. **GitHub/GitLab**: Copiar o ficheiro para um repo - renderizam Mermaid automaticamente
-2. **VS Code**: Instalar extensão "Markdown Preview Mermaid Support"
-3. **Online**: Usar [mermaid.live](https://mermaid.live) para visualizar/editar
-4. **Notion**: Colar código Mermaid diretamente
+1. **GitHub/GitLab**: Mermaid renders automatically in Markdown previews
+2. **VS Code**: Install "Markdown Preview Mermaid Support"
+3. **Online**: Use [mermaid.live](https://mermaid.live) to view/edit
+4. **Notion**: Paste Mermaid code directly
 
 ---
 
-*Diagramas gerados a partir da análise de engenharia reversa do ChatGPT Android APK*
+*Diagrams derived from static reverse engineering of the ChatGPT Android APK*

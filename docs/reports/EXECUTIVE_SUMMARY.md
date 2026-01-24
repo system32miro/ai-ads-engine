@@ -1,216 +1,50 @@
-# 🎯 RESUMO EXECUTIVO: Engenharia Reversa do Sistema de Ads do ChatGPT Android
+# Executive Summary: Reverse Engineering of ChatGPT Android Ads System
 
-**Análise Completa**: 2026-01-20  
-**Versões Analisadas**: v1.2025.322, v1.2025.329, v1.2026.013  
+**Analysis date:** 2026-01-20  
+**Builds referenced:** v1.2025.322, v1.2025.329, v1.2026.013
 
----
-
-## 📊 O Que Descobrimos
-
-### Timeline da Implementação de Ads
-
-```
-┌────────────────────────────────────────────────────────────────────┐
-│                        EVOLUÇÃO DOS ADS                            │
-├────────────────────────────────────────────────────────────────────┤
-│                                                                    │
-│  📅 Nov 22, 2025 - V322 (Baseline)                                 │
-│     └── ❌ Sem infraestrutura de ads                               │
-│                                                                    │
-│  📅 Nov 28, 2025 - V329 (Ads Introduzidos)                        │
-│     └── ✅ 14 classes em com.openai.feature.ads.data.*             │
-│     └── ✅ Content.BazaarContent novo                              │
-│     └── ✅ SearchAdsCarousel, AdTarget, EncodedAdData              │
-│                                                                    │
-│  📅 Jan 16, 2026 - Anúncio Oficial OpenAI                         │
-│     └── 📢 "Vamos começar a testar ads nos EUA"                   │
-│                                                                    │
-│  📅 Jan 19, 2026 - V013 (Produção)                                │
-│     └── 🔒 Classes obfuscadas                                      │
-│     └── 🆕 impression_id, ad_unit_id, advertiser                  │
-│     └── 🆕 bazaar_data, beacon_banner_cta                         │
-│                                                                    │
-└────────────────────────────────────────────────────────────────────┘
-```
+Disclaimer: Reverse-engineering research based on publicly distributed binaries. Not official documentation; may be incomplete or incorrect. This repo is not affiliated with OpenAI.
 
 ---
 
-## 🏗️ Arquitetura do Sistema de Ads
+## What we found
 
-### Modelo de Dados
+The Android client appears to contain a built-in ads system that follows a “Bazaar” pattern:
 
-```
-BazaarContentWrapper
-├── adsContent: SearchAdsCarousel
-│   ├── preamble: "Patrocinado"
-│   ├── adsRequestId: "uuid-tracking"
-│   └── ads: List<SearchAd>
-│       ├── adInstanceId
-│       ├── advertiserId
-│       ├── creativeId
-│       ├── companyName
-│       ├── title
-│       ├── body
-│       ├── imageUrl
-│       ├── faviconUrl
-│       ├── target: AdTarget
-│       │   ├── type: "url"
-│       │   └── value: "https://..."
-│       └── encodedAdData
-│           ├── version: 1
-│           └── payload: "base64..."
-└── debugInfo: AdsDebugInfo
-```
-
-### Quando os Ads Aparecem
-
-| Trigger | Descrição |
-|---------|-----------|
-| `search_tool` | ChatGPT pesquisa na web |
-| `bing_search` | Pesquisa via Bing |
-| `browse` | Navegação de páginas |
-| `deep_research` | Research aprofundado |
-
-### Onde os Ads Aparecem
-
-Os ads aparecem como `Content.BazaarContent` dentro das mensagens:
-
-```
-Message
-├── Content.Markdown (texto normal)
-├── Content.BazaarContent ← ANÚNCIOS AQUI
-├── Content.Image
-└── Content.Product (shopping)
-```
+- Ads are represented as **structured content** (`bazaar_content` / `ads_content`), not assistant text.
+- The UI renders a **SearchAdsCarousel**-like module with a `preamble` label (for example “Sponsored”).
+- Tracking is explicit: impressions and clicks have IDs; clicks use an encoded token suitable for attribution.
+- Rollout and eligibility are controlled by feature gating/experiments.
 
 ---
 
-## 📊 Sistema de Tracking
+## Why this matters
 
-### Plataformas Utilizadas
+For AI apps, this pattern solves common problems:
 
-| Sistema | Função |
-|---------|--------|
-| **Statsig** | Feature flags, A/B testing |
-| **Beacons** | Tracking de impressões |
-| **Protobuf Analytics** | Eventos estruturados |
-| **Datadog** | Telemetria |
-
-### Campos de Tracking
-
-```json
-{
-  "impression_id": "uuid",
-  "ad_unit_id": "slot-123",
-  "advertiserId": "adv-456",
-  "creativeId": "creative-789",
-  "limit_ad_tracking": false,
-  "advertiserTrackingEnabled": true
-}
-```
-
-### Controlo do Utilizador
-
-✅ **`limit_ad_tracking`** - O utilizador pode fazer opt-out  
-✅ **`advertiserTrackingEnabled`** - Flag de consentimento
+- **Trust**: ads are clearly separated from the assistant’s words.
+- **UX control**: the UI decides how to render the module (cards, carousels).
+- **Measurement**: tracking is explicit and can be server-side source-of-truth.
+- **Compliance**: policy and consent can be applied at decision time.
 
 ---
 
-## 🔍 Feature Flags (Statsig)
+## How this repo uses the same pattern
 
-### Como Funciona
+The open-source engine in this repository provides:
 
-```kotlin
-// Verificar se ads estão ativos para o utilizador
-if (statsig.checkGate("show_search_ads")) {
-    // Mostrar ads
-}
-
-// Obter configuração do experimento
-val experiment = statsig.getExperiment("ads_carousel_config")
-```
-
-### Flags Identificados
-
-```
-check_gate
-get_experiment
-is_experiment_active
-is_user_in_experiment
-feature_flags
-feature_gates
-experiments
-```
+- `ads-api`: `decide` + `events` + redirect + conversions (MVP)
+- `llm-gateway`: OpenAI-compatible Chat Completions proxy that can attach `bazaar_content`
+- `sdk` + `react`: client utilities and renderer for `SearchAdsCarousel`
+- `ads-worker`: scheduled ingestion of offer sources to bootstrap inventory
 
 ---
 
-## 🛒 Integração Commerce
+## Next steps for deeper certainty
 
-O sistema de ads está integrado com **checkout nativo**:
+To validate runtime behavior beyond static analysis:
 
-```
-Ad Click → Product Page → Checkout (Stripe) → Purchase
-```
+- capture network traffic in a controlled environment (proxy/MITM)
+- confirm endpoint paths and payloads
+- verify experiment gates and rollout assignment
 
-### Componentes
-
-- `connector:connector_openai_shopping`
-- `CheckoutSheetContainer`
-- `CheckoutSheetContent`
-- Integração com **Stripe PaymentSheet**
-
----
-
-## 📁 Documentação Gerada
-
-| Ficheiro | Conteúdo |
-|----------|----------|
-| `CHATGPT_ADS_ANALYSIS.md` | Análise completa V329 |
-| `DIFF_322_VS_329.md` | Quando ads foram introduzidos |
-| `DIFF_329_VS_013.md` | Evolução até produção |
-| `V013_DETAILED_ANALYSIS.md` | UI, Analytics, Feature Flags |
-| `EXECUTIVE_SUMMARY.md` | Este documento |
-
----
-
-## 🎯 Conclusões Principais
-
-### 1. Infraestrutura Completa
-O sistema de ads está **100% implementado** no código. Inclui:
-- Modelos de dados (SearchAd, AdTarget, etc.)
-- Content type (BazaarContent)
-- Tracking (Beacons, Analytics)
-- Feature flags (Statsig)
-
-### 2. Obfuscação de Produção
-Entre V329 e V013, os nomes das classes foram **obfuscados**:
-- V329: `com.openai.feature.ads.data.SearchAd` visível
-- V013: Obfuscado, apenas campos JSON visíveis
-
-### 3. Carrossel de Search Ads
-Os anúncios aparecem como **carrossel horizontal** quando o ChatGPT pesquisa na web.
-
-### 4. Opt-Out Disponível
-O campo `limit_ad_tracking` indica que os utilizadores podem fazer opt-out da personalização.
-
-### 5. Rollout Controlado
-O sistema usa **Statsig** para A/B testing, permitindo rollout gradual por:
-- País (EUA primeiro)
-- Tier (Free, Go)
-- Percentagem de utilizadores
-
----
-
-## 🔮 O Que Esperar
-
-Baseado na análise:
-
-1. **Formato**: Carrossel horizontal de anúncios contextuais
-2. **Label**: Campo `preamble` (provavelmente "Sponsored" ou equivalente)
-3. **Trigger**: Ao pesquisar na web
-4. **Tracking**: Impressões e cliques trackeados
-5. **Commerce**: Checkout nativo possível
-
----
-
-*Análise de engenharia reversa realizada via inspeção de ficheiros DEX do APK Android do ChatGPT.*

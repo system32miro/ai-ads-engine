@@ -80,6 +80,17 @@ try {
   const keyJson = JSON.parse(keyRes.payload) as { id?: string; apiKey?: string };
   assert(keyJson.id && keyJson.apiKey, "expected publisher key id + apiKey");
 
+  // Metrics-only key should be able to read /v1/publisher/metrics but not call /v1/ads/decide.
+  const metricsKeyRes = await app.inject({
+    method: "POST",
+    url: `/v1/admin/publishers/${encodeURIComponent(pubId)}/keys`,
+    headers: { "x-admin-api-key": config.adminApiKey },
+    payload: { name: "metrics", scopes: ["ads:metrics"] },
+  });
+  assert(metricsKeyRes.statusCode === 201, `publisher metrics key create failed: ${metricsKeyRes.statusCode}`);
+  const metricsKeyJson = JSON.parse(metricsKeyRes.payload) as { id?: string; apiKey?: string };
+  assert(metricsKeyJson.id && metricsKeyJson.apiKey, "expected publisher metrics key id + apiKey");
+
   // Use a unique stableIdHash per run so frequency caps never make the smoke test flaky.
   const stableIdHash = pickEligibleStableId(
     `smoke-user-${crypto.randomBytes(6).toString("hex")}`,
@@ -100,6 +111,19 @@ try {
     },
   });
   assert(decideRes.statusCode === 200, `decide failed: ${decideRes.statusCode}`);
+
+  const decideForbiddenRes = await app.inject({
+    method: "POST",
+    url: "/v1/ads/decide",
+    headers: { "x-publisher-api-key": metricsKeyJson.apiKey },
+    payload: {
+      requestId: `smoke_req_forbidden_${crypto.randomUUID()}`,
+      user: { stableIdHash, tier: "free", geo: { country: "US" } },
+      context: { query: "best laptop for coding", surface: "search" },
+      placement: { adUnitId: "search_carousel_1", format: "carousel", maxAds: 1 },
+    },
+  });
+  assert(decideForbiddenRes.statusCode === 403, "expected metrics-only key to be forbidden on decide");
 
   const policyRes = await app.inject({
     method: "POST",
@@ -216,6 +240,30 @@ try {
 
   // Redirect click persistence is intentionally async. Give it a moment.
   await waitMs(50);
+
+  // Publisher metrics should be available for the same publisher key.
+  const pubMetricsRes = await app.inject({
+    method: "GET",
+    url: "/v1/publisher/metrics?hours=1",
+    headers: { "x-publisher-api-key": keyJson.apiKey },
+  });
+  assert(pubMetricsRes.statusCode === 403, "expected decide-only key to be forbidden on publisher metrics");
+
+  // Metrics-only key can read publisher metrics too.
+  const pubMetricsRes2 = await app.inject({
+    method: "GET",
+    url: "/v1/publisher/metrics?hours=1",
+    headers: { "x-publisher-api-key": metricsKeyJson.apiKey },
+  });
+  assert(pubMetricsRes2.statusCode === 200, `publisher metrics (metrics key) failed: ${pubMetricsRes2.statusCode}`);
+  const pubMetricsJson2 = JSON.parse(pubMetricsRes2.payload) as {
+    publisherId?: string;
+    decisions?: { total?: number };
+    events?: { impressions?: number };
+  };
+  assert(pubMetricsJson2.publisherId === pubId, "expected publisher metrics to be scoped to the created publisher");
+  assert((pubMetricsJson2.decisions?.total ?? 0) >= 1, "expected publisher decisions total >= 1");
+  assert((pubMetricsJson2.events?.impressions ?? 0) >= 1, "expected publisher impressions >= 1");
 
   const clickCount = await db.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM ad_clicks WHERE click_id = $1 OR token_id = $1`,

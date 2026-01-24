@@ -1,84 +1,84 @@
-# 🔬 Análise Técnica Detalhada: ChatGPT Android v1.2026.013
+# 🔬 Detailed Technical Analysis: ChatGPT Android v1.2026.013
 
-**Data**: 2026-01-20  
-**Versão Analisada**: v1.2026.013 (Build 2601320) - 19 Janeiro 2026  
-**Contexto**: 3 dias após o anúncio oficial da OpenAI sobre publicidade
-
----
-
-## 📑 Índice
-
-1. [🎨 Componentes de UI](#-componentes-de-ui)
-2. [📊 Sistema de Analytics/Eventos](#-sistema-de-analyticseeventos)
-3. [🔍 Feature Flags e Experimentos](#-feature-flags-e-experimentos)
-4. [🏷️ Sistema Beacon (Tracking)](#-sistema-beacon-tracking)
-5. [🛒 Integração Commerce](#-integração-commerce)
-6. [📋 Conclusões](#-conclusões)
+**Date**: 2026-01-20  
+**Version Analyzed**: v1.2026.013 (Build 2601320) - January 19, 2026  
+**Context**: 3 days after OpenAI's official announcement about advertising
 
 ---
 
-## 🎨 Componentes de UI
+## 📑 Table of Contents
 
-### Content Types para Ads
+1. [🎨 UI Components](#-ui-components)
+2. [📊 Analytics/Events System](#-analyticsevents-system)
+3. [🔍 Feature Flags and Experiments](#-feature-flags-and-experiments)
+4. [🏷️ Beacon System (Tracking)](#-beacon-system-tracking)
+5. [🛒 Commerce Integration](#-commerce-integration)
+6. [📋 Conclusions](#-conclusions)
 
-O sistema de anúncios usa tipos de conteúdo específicos:
+---
 
-| Content Type | Propósito |
-|--------------|-----------|
-| `BazaarContent` | Container principal de anúncios na conversa |
-| `SearchAdsContent` | Conteúdo específico de search ads |
-| `adsContent` | Campo JSON para dados de ads |
-| `bazaar_content` | Campo JSON do sistema Bazaar |
-| `bazaar_data` | **NOVO** - Dados adicionais do Bazaar |
+## 🎨 UI Components
 
-### Carrossel de Anúncios
+### Content Types for Ads
 
-O carrossel usa `CarouselLayoutManager` do Material Design:
+The ads system uses specific content types:
+
+| Content Type | Purpose |
+|--------------|---------|
+| `BazaarContent` | Main ads container in conversation |
+| `SearchAdsContent` | Specific search ads content |
+| `adsContent` | JSON field for ads data |
+| `bazaar_content` | Bazaar system JSON field |
+| `bazaar_data` | **NEW** - Additional Bazaar data |
+
+### Ads Carousel
+
+The carousel uses Material Design's `CarouselLayoutManager`:
 
 ```
 SearchAdsCarousel
-  ├── preamble (texto "Patrocinado")
+  ├── preamble (text "Sponsored")
   ├── adsRequestId (tracking ID)
-  └── ads[] (array de SearchAd)
+  └── ads[] (SearchAd array)
         ├── companyName
         ├── creativeId
         ├── title, body
         ├── imageUrl, faviconUrl
-        └── target (URL de destino)
+        └── target (destination URL)
 ```
 
-### Banners do Sistema Beacon
+### Beacon System Banners
 
-| Banner Type | Propósito |
-|-------------|-----------|
-| `BeaconBanner` | Banner promocional |
-| `BeaconBottomSheet` | Bottom sheet promocional |
-| `beacon_banner_cta` | Call-to-Action do banner |
-| `beacon_modal_info` | Modal informativo |
+| Banner Type | Purpose |
+|-------------|---------|
+| `BeaconBanner` | Promotional banner |
+| `BeaconBottomSheet` | Promotional bottom sheet |
+| `beacon_banner_cta` | Banner call-to-action |
+| `beacon_modal_info` | Informational modal |
 
-### Strings de UI Não Encontradas
+### UI Strings Not Found
 
-⚠️ Strings como "Sponsored", "Patrocinado", "Advertisement" **não foram encontradas** nos DEX files. Provavelmente:
-- Vêm do servidor dinamicamente
-- Estão em splits de idioma não analisados
-- Campo `preamble` é preenchido pelo backend
+⚠️ Strings like "Sponsored", "Patrocinado", "Advertisement" **were not found** in DEX files. They probably:
+- Come from the server dynamically
+- Are in language splits not analyzed
+- The `preamble` field is filled by the backend
 
 ---
 
-## 📊 Sistema de Analytics/Eventos
+## 📊 Analytics/Events System
 
-### Plataforma de Analytics
+### Analytics Platform
 
-O ChatGPT usa **múltiplos sistemas de analytics**:
+ChatGPT uses **multiple analytics systems**:
 
-| Sistema | Propósito |
-|---------|-----------|
-| **Statsig** | Feature flags e A/B testing |
-| **Protobuf Analytics** | Eventos estruturados |
-| **Datadog** | Telemetria e tracking |
-| **Beacons** | Tracking de impressões |
+| System | Purpose |
+|--------|---------|
+| **Statsig** | Feature flags and A/B testing |
+| **Protobuf Analytics** | Structured events |
+| **Datadog** | Telemetry and tracking |
+| **Beacons** | Impression tracking |
 
-### Eventos de Impressão Identificados
+### Identified Impression Events
 
 ```java
 // Protobuf Analytics Events
@@ -93,20 +93,20 @@ protobuf_analytics_events/v1/ChatgptImageSoraHolidayPromoImpression
 protobuf_analytics_events/v1/ChatgptImagePhotoBoothEntrypointImpression
 ```
 
-### Campos de Tracking
+### Tracking Fields
 
-| Campo | Propósito |
-|-------|-----------|
-| `impression_id` | ID único da impressão |
-| `ad_unit_id` | ID da unidade de anúncio |
-| `advertiser` | Informações do anunciante |
-| `advertiserId` | ID do anunciante |
-| `creativeId` | ID do criativo |
-| `ads_content` | Conteúdo do anúncio |
-| `limit_ad_tracking` | Flag de opt-out do utilizador |
-| `advertiserTrackingEnabled` | Se tracking está ativado |
+| Field | Purpose |
+|-------|---------|
+| `impression_id` | Unique impression ID |
+| `ad_unit_id` | Ad unit ID |
+| `advertiser` | Advertiser information |
+| `advertiserId` | Advertiser ID |
+| `creativeId` | Creative ID |
+| `ads_content` | Ad content |
+| `limit_ad_tracking` | User opt-out flag |
+| `advertiserTrackingEnabled` | Whether tracking is enabled |
 
-### Campos de Impressão
+### Impression Fields
 
 ```json
 {
@@ -119,7 +119,7 @@ protobuf_analytics_events/v1/ChatgptImagePhotoBoothEntrypointImpression
 }
 ```
 
-### Métodos de Tracking Identificados
+### Identified Tracking Methods
 
 ```kotlin
 // Commerce/Checkout
@@ -141,14 +141,14 @@ track
 
 ---
 
-## 🔍 Feature Flags e Experimentos
+## 🔍 Feature Flags and Experiments
 
-### Sistema Statsig
+### Statsig System
 
-O ChatGPT usa **Statsig** para feature flags e A/B testing:
+ChatGPT uses **Statsig** for feature flags and A/B testing:
 
 ```kotlin
-// Endpoints Statsig
+// Statsig Endpoints
 STATSIG-API-KEY
 STATSIG-CLIENT-TIME
 STATSIG-SDK-TYPE
@@ -162,19 +162,19 @@ Statsig.LOCAL_OVERRIDES
 Statsig.STICKY_DEVICE_EXPERIMENTS
 ```
 
-### Métodos de Feature Gate
+### Feature Gate Methods
 
-| Método | Propósito |
-|--------|-----------|
-| `check_gate` | Verificar se feature está ativa |
-| `get_experiment` | Obter dados do experimento |
-| `is_experiment_active` | Verificar se experimento está ativo |
-| `is_user_in_experiment` | Verificar se utilizador está no experimento |
+| Method | Purpose |
+|--------|---------|
+| `check_gate` | Check if feature is active |
+| `get_experiment` | Get experiment data |
+| `is_experiment_active` | Check if experiment is active |
+| `is_user_in_experiment` | Check if user is in experiment |
 
-### Flags Relacionados a Funcionalidades
+### Feature-Related Flags
 
 ```
-// Habilitação de features
+// Feature enablement
 images_home_entrypoint_enabled
 images_home_nux_enabled
 images_lightbox_layout_enabled
@@ -183,7 +183,7 @@ go_plan_enabled
 google_pay_enabled
 pin_shortcut_enabled
 
-// Configurações de experimentos
+// Experiment configurations
 experiment_override_settings
 experiment_overrides
 experiments
@@ -191,7 +191,7 @@ feature_flags
 feature_gates
 ```
 
-### Variantes de Experimentos
+### Experiment Variants
 
 ```
 account_disclosure_screen_variant
@@ -202,7 +202,7 @@ continue_with_google_position_variant
 login_passwordless_variant
 ```
 
-### Dados de Experimento
+### Experiment Data
 
 ```kotlin
 data class ExperimentData(
@@ -217,19 +217,19 @@ data class ExperimentData(
 
 ---
 
-## 🏷️ Sistema Beacon (Tracking)
+## 🏷️ Beacon System (Tracking)
 
-### Tipos de Beacon
+### Beacon Types
 
-| Beacon | Propósito |
-|--------|-----------|
-| `BeaconBanner` | Banner principal |
+| Beacon | Purpose |
+|--------|---------|
+| `BeaconBanner` | Main banner |
 | `BeaconBottomSheet` | Bottom sheet |
-| `BeaconId` | Identificador único |
-| `BeaconActionItemId` | ID de ação |
-| `android_beacon` | Beacon nativo Android |
+| `BeaconId` | Unique identifier |
+| `BeaconActionItemId` | Action ID |
+| `android_beacon` | Native Android beacon |
 
-### Campos do Sistema Beacon
+### Beacon System Fields
 
 ```json
 {
@@ -244,20 +244,20 @@ data class ExperimentData(
 }
 ```
 
-### Eventos de Beacon
+### Beacon Events
 
-| Evento | Propósito |
-|--------|-----------|
-| `customer_center_impression` | Impressão no centro de cliente |
-| `paywall_impression` | Impressão de paywall |
-| `personality_settings_impression` | Impressão de settings |
-| `task_pause_survey_impression` | Impressão de survey |
+| Event | Purpose |
+|-------|---------|
+| `customer_center_impression` | Customer center impression |
+| `paywall_impression` | Paywall impression |
+| `personality_settings_impression` | Settings impression |
+| `task_pause_survey_impression` | Survey impression |
 
 ---
 
-## 🛒 Integração Commerce
+## 🛒 Commerce Integration
 
-### Classes de Commerce
+### Commerce Classes
 
 ```java
 com.openai.feature.commerce.checkout.*
@@ -268,13 +268,13 @@ com.openai.feature.commerce.checkout.*
   └── LeadingIcon$ImageIcon
 ```
 
-### Connector de Shopping
+### Shopping Connector
 
 ```
 connector:connector_openai_shopping
 ```
 
-### Integração com Stripe
+### Stripe Integration
 
 ```kotlin
 // Checkout Flow
@@ -285,7 +285,7 @@ CheckoutSheetContent$completeCheckout(
 )
 ```
 
-### Produtos Referenciáveis
+### Referenceable Products
 
 ```java
 ContentReference$Product
@@ -294,28 +294,28 @@ openProduct(product: ContentReference$Product, reference: ContentReference)
 
 ---
 
-## 📋 Conclusões
+## 📋 Conclusions
 
-### 1. Sistema de Ads Pronto para Produção
+### 1. Production-Ready Ads System
 
-✅ **Infraestrutura existe** (obfuscada mas funcional)
-✅ **Tracking system completo** (impressions, clicks, beacons)
-✅ **Feature flags via Statsig** (A/B testing pronto)
-✅ **Commerce integration** (checkout nativo)
+✅ **Infrastructure exists** (obfuscated but functional)
+✅ **Complete tracking system** (impressions, clicks, beacons)
+✅ **Feature flags via Statsig** (A/B testing ready)
+✅ **Commerce integration** (native checkout)
 
-### 2. Campos Chave para Ads
+### 2. Key Fields for Ads
 
-| Campo | Status |
+| Field | Status |
 |-------|--------|
-| `ads_content` | ✅ Presente |
-| `bazaar_content` | ✅ Presente |
-| `bazaar_data` | ✅ NOVO na V013 |
-| `impression_id` | ✅ NOVO na V013 |
-| `ad_unit_id` | ✅ NOVO na V013 |
-| `advertiser` | ✅ NOVO na V013 |
-| `limit_ad_tracking` | ✅ Opt-out disponível |
+| `ads_content` | ✅ Present |
+| `bazaar_content` | ✅ Present |
+| `bazaar_data` | ✅ NEW in V013 |
+| `impression_id` | ✅ NEW in V013 |
+| `ad_unit_id` | ✅ NEW in V013 |
+| `advertiser` | ✅ NEW in V013 |
+| `limit_ad_tracking` | ✅ Opt-out available |
 
-### 3. Sistema de Decisão (Feature Flags)
+### 3. Decision System (Feature Flags)
 
 ```
 User Request
@@ -331,7 +331,7 @@ Statsig Check (check_gate, get_experiment)
            └── Country, Tier, Percentage
 ```
 
-### 4. Fluxo de Analytics
+### 4. Analytics Flow
 
 ```
 Ad Impression
@@ -354,13 +354,13 @@ Send to Analytics
 
 ---
 
-## 📁 Ficheiros de Análise Criados
+## 📁 Analysis Files Created
 
-1. **`CHATGPT_ADS_ANALYSIS.md`** - Análise completa do sistema (V329)
-2. **`DIFF_322_VS_329.md`** - Quando ads foram introduzidos
-3. **`DIFF_329_VS_013.md`** - Evolução até V013
-4. **`V013_DETAILED_ANALYSIS.md`** - Este documento
+1. **`CHATGPT_ADS_ANALYSIS.md`** - Complete system analysis (V329)
+2. **`DIFF_322_VS_329.md`** - When ads were introduced
+3. **`DIFF_329_VS_013.md`** - Evolution to V013
+4. **`V013_DETAILED_ANALYSIS.md`** - This document
 
 ---
 
-*Análise realizada via inspeção DEX, extração de strings, e cross-referencing de múltiplas versões do APK.*
+*Analysis performed via DEX inspection, string extraction, and cross-referencing multiple APK versions.*

@@ -1,96 +1,96 @@
-# 🔬 Deep Dive JADX: Estruturas de Ads do ChatGPT Android
+# 🔬 Deep Dive JADX: ChatGPT Android Ads Structures
 
-**Versão Analisada**: v1.2026.013  
-**Data**: 2026-01-20
-
----
-
-## 📁 Mapeamento de Classes (Obfuscadas → Originais)
-
-| Classe Obfuscada | Nome Original (Inferido) | Propósito |
-|------------------|-------------------------|-----------|
-| `az.f0` | `ApiSearchAdSerializer` | Serializer do modelo API |
-| `az.h0` | `ApiSearchAd` | Modelo API de um anúncio |
-| `az.p0` | `SearchAdSerializer` | Serializer do modelo Domain |
-| `az.r0` | `SearchAd` | Modelo Domain de um anúncio |
-| `az.s0` | `SearchAdsCarouselSerializer` | Serializer do carrossel |
-| `az.u0` | `SearchAdsCarousel` | Modelo do carrossel |
-| `az.c` | `AdTarget` | Target (URL do anúncio) |
-| `az.e` | `AdTargetType` | Enum (apenas "Url") |
-| `az.k` | `Advertiser` | Dados do anunciante |
-| `az.i` | `AdvertiserSerializer` | Serializer do anunciante |
-| `az.u` | `BazaarContentType` | Enum de tipos (ads_content, debug_info) |
-| `y30.u` | `BazaarContent` | Content type de ads |
-| `li0.vb` | `EntryPointSource` | Fontes (SearchAds como "bazaar") |
-| `o30.i0` | `ContentType` | Enum de todos content types |
+**Version Analyzed**: v1.2026.013  
+**Date**: 2026-01-20
 
 ---
 
-## 📊 Estruturas de Dados Completas
+## 📁 Class Mapping (Obfuscated → Original)
 
-### 1. SearchAd (Modelo API - az.h0)
+| Obfuscated Class | Original Name (Inferred) | Purpose |
+|------------------|-------------------------|---------|
+| `az.f0` | `ApiSearchAdSerializer` | API model serializer |
+| `az.h0` | `ApiSearchAd` | API ad model |
+| `az.p0` | `SearchAdSerializer` | Domain model serializer |
+| `az.r0` | `SearchAd` | Domain ad model |
+| `az.s0` | `SearchAdsCarouselSerializer` | Carousel serializer |
+| `az.u0` | `SearchAdsCarousel` | Carousel model |
+| `az.c` | `AdTarget` | Target (ad URL) |
+| `az.e` | `AdTargetType` | Enum (only "Url") |
+| `az.k` | `Advertiser` | Advertiser data |
+| `az.i` | `AdvertiserSerializer` | Advertiser serializer |
+| `az.u` | `BazaarContentType` | Enum of types (ads_content, debug_info) |
+| `y30.u` | `BazaarContent` | Ads content type |
+| `li0.vb` | `EntryPointSource` | Sources (SearchAds as "bazaar") |
+| `o30.i0` | `ContentType` | Enum of all content types |
+
+---
+
+## 📊 Complete Data Structures
+
+### 1. SearchAd (API Model - az.h0)
 
 ```java
 // az.f0 - Serializer
-pluginGeneratedSerialDescriptor.k("adInstanceId", false);    // obrigatório
-pluginGeneratedSerialDescriptor.k("creativeId", false);      // obrigatório
-pluginGeneratedSerialDescriptor.k("title", false);           // obrigatório
-pluginGeneratedSerialDescriptor.k("body", true);             // opcional
-pluginGeneratedSerialDescriptor.k("faviconUrl", true);       // opcional
-pluginGeneratedSerialDescriptor.k("imageUrl", true);         // opcional
-pluginGeneratedSerialDescriptor.k("companyName", true);      // opcional
-pluginGeneratedSerialDescriptor.k("advertiserId", false);    // obrigatório
-pluginGeneratedSerialDescriptor.k("target", false);          // obrigatório
+pluginGeneratedSerialDescriptor.k("adInstanceId", false);    // required
+pluginGeneratedSerialDescriptor.k("creativeId", false);      // required
+pluginGeneratedSerialDescriptor.k("title", false);           // required
+pluginGeneratedSerialDescriptor.k("body", true);             // optional
+pluginGeneratedSerialDescriptor.k("faviconUrl", true);       // optional
+pluginGeneratedSerialDescriptor.k("imageUrl", true);         // optional
+pluginGeneratedSerialDescriptor.k("companyName", true);      // optional
+pluginGeneratedSerialDescriptor.k("advertiserId", false);    // required
+pluginGeneratedSerialDescriptor.k("target", false);          // required
 pluginGeneratedSerialDescriptor.k("adDataToken", true);      // OPTIONAL!
 ```
 
-### 2. SearchAd (Modelo Domain - az.r0)
+### 2. SearchAd (Domain Model - az.r0)
 
 ```java
 // az.p0 - Serializer
-pluginGeneratedSerialDescriptor.k("adInstanceId", false);    // obrigatório
-pluginGeneratedSerialDescriptor.k("creativeId", false);      // obrigatório
-pluginGeneratedSerialDescriptor.k("title", false);           // obrigatório
-pluginGeneratedSerialDescriptor.k("body", false);            // obrigatório
-pluginGeneratedSerialDescriptor.k("imageUrl", false);        // obrigatório
-pluginGeneratedSerialDescriptor.k("target", false);          // obrigatório
-pluginGeneratedSerialDescriptor.k("adDataToken", false);     // OBRIGATÓRIO!
-pluginGeneratedSerialDescriptor.k("advertiser", false);      // obrigatório
+pluginGeneratedSerialDescriptor.k("adInstanceId", false);    // required
+pluginGeneratedSerialDescriptor.k("creativeId", false);      // required
+pluginGeneratedSerialDescriptor.k("title", false);           // required
+pluginGeneratedSerialDescriptor.k("body", false);            // required
+pluginGeneratedSerialDescriptor.k("imageUrl", false);        // required
+pluginGeneratedSerialDescriptor.k("target", false);          // required
+pluginGeneratedSerialDescriptor.k("adDataToken", false);     // REQUIRED!
+pluginGeneratedSerialDescriptor.k("advertiser", false);      // required
 ```
 
 ### 3. SearchAdsCarousel (az.u0)
 
 ```java
 // az.s0 - Serializer
-pluginGeneratedSerialDescriptor.k("adsRequestId", false);    // obrigatório - ID do request
-pluginGeneratedSerialDescriptor.k("advertiser", false);      // obrigatório - Advertiser global
-pluginGeneratedSerialDescriptor.k("ads", false);             // obrigatório - List<SearchAd>
-pluginGeneratedSerialDescriptor.k("preamble", false);        // obrigatório - "Patrocinado"
+pluginGeneratedSerialDescriptor.k("adsRequestId", false);    // required - request ID
+pluginGeneratedSerialDescriptor.k("advertiser", false);      // required - global Advertiser
+pluginGeneratedSerialDescriptor.k("ads", false);             // required - List<SearchAd>
+pluginGeneratedSerialDescriptor.k("preamble", false);        // required - "Sponsored"
 ```
 
 ### 4. Advertiser (az.k)
 
 ```java
 // az.i - Serializer
-pluginGeneratedSerialDescriptor.k("id", false);              // obrigatório
-pluginGeneratedSerialDescriptor.k("name", false);            // opcional
-pluginGeneratedSerialDescriptor.k("url", false);             // opcional
-pluginGeneratedSerialDescriptor.k("faviconUrl", false);      // opcional
+pluginGeneratedSerialDescriptor.k("id", false);              // required
+pluginGeneratedSerialDescriptor.k("name", false);            // optional
+pluginGeneratedSerialDescriptor.k("url", false);             // optional
+pluginGeneratedSerialDescriptor.k("faviconUrl", false);      // optional
 ```
 
 ### 5. AdTarget (az.c)
 
 ```java
 // az.a - Serializer
-type: AdTargetType   // f4543a - Enum (apenas "Url")
-value: String        // f4544b - URL de destino
+type: AdTargetType   // f4543a - Enum (only "Url")
+value: String        // f4544b - destination URL
 ```
 
 ### 6. BazaarContentType (az.u) - Enum
 
 ```java
 Unknown("unknown", 0)
-SearchAdsContent("ads_content", 1)  // ← ADS VÊM AQUI
+SearchAdsContent("ads_content", 1)  // ← ADS COME HERE
 DebugInfo("__debug_info", 2)
 ```
 
@@ -115,32 +115,32 @@ Unsupported = 12
 ### 8. EntryPointSource (li0.vb) - Enum
 
 ```java
-SearchAds("bazaar")        // ← Nome interno do sistema de ads
+SearchAds("bazaar")        // ← Internal ads system name
 BeaconBanner("beacon_banner")
 BeaconBottomSheet("beacon_bottom_sheet")
 ```
 
 ---
 
-## 🔄 Fluxo de Transformação API → Domain
+## 🔄 API → Domain Transformation Flow
 
 ```java
 // bq.de.java - Mapper
 public static final az.o0 b(az.b0 b0Var) {
-    // b0Var = BazaarContentWrapper da API
+    // b0Var = BazaarContentWrapper from API
     
     az.l0 l0Var = b0Var.f4540a;  // SearchAdsCarousel API
     
-    // Extrai campos do carousel
+    // Extract carousel fields
     String adsRequestId = l0Var.f4568a;
     az.y advertiser = l0Var.f4572e;
     
-    // Mapeia cada ad da API para Domain
+    // Map each ad from API to Domain
     List ads = l0Var.f4570c;
     ArrayList mappedAds = new ArrayList();
     
     for (az.h0 apiAd : ads) {
-        // Copia todos os campos incluindo adDataToken
+        // Copy all fields including adDataToken
         az.r0 domainAd = new az.r0(
             apiAd.f4550a,           // adInstanceId
             apiAd.f4551b,           // creativeId  
@@ -148,7 +148,7 @@ public static final az.o0 b(az.b0 b0Var) {
             apiAd.f4553d,           // body
             apiAd.f4555f,           // imageUrl
             new az.c(apiAd.f4558i), // target
-            apiAd.f4559j,           // adDataToken ← PASSADO!
+            apiAd.f4559j,           // adDataToken ← PASSED!
             new az.k(...)           // advertiser
         );
         mappedAds.add(domainAd);
@@ -160,23 +160,23 @@ public static final az.o0 b(az.b0 b0Var) {
 
 ---
 
-## 🎨 Renderização (Compose)
+## 🎨 Rendering (Compose)
 
-O código em `u50.j5.java` mostra como `BazaarContent` é renderizado:
+The code in `u50.j5.java` shows how `BazaarContent` is rendered:
 
 ```java
-// u50.j5.java - Linha 275
+// u50.j5.java - Line 275
 if (!(z0Var instanceof y30.u)) {
     throw f3.b5.s(-1501095421, uVar2, false);
 }
 
 uVar2.g0(714576954);
 
-// Verifica feature flag via analytics
+// Check feature flag via analytics
 if (ol.w5.w(yy.z3.f74168i, uVar2, 0, 2)) {
     uVar2.g0(-1500963918);
     
-    // Se habilitado, obtém analytics
+    // If enabled, get analytics
     if (!((Boolean) uVar2.j(a5.b3.f383a)).booleanValue()) {
         ct.b.P((Context) uVar2.j(...)).a();
     }
@@ -187,55 +187,55 @@ if (ol.w5.w(yy.z3.f74168i, uVar2, 0, 2)) {
 
 ---
 
-## ❓ O Que Ainda Não Está 100% Claro
+## ❓ What's Not 100% Clear
 
-### 1. adDataToken - Onde é Usado?
+### 1. adDataToken - Where is it used?
 
-O `adDataToken` é:
-- **Opcional** na API (`true`)
-- **Obrigatório** no Domain (`false`)
-- **Copiado** no mapper de API → Domain
+The `adDataToken` is:
+- **Optional** in API (`true`)
+- **Required** in Domain (`false`)
+- **Copied** in API → Domain mapper
 
-Mas não encontrei onde é:
-- Enviado num request de click
-- Usado para tracking de impressão
+But I didn't find where it's:
+- Sent in a click request
+- Used for impression tracking
 
-**Hipótese**: Pode ser usado como:
-- Token para redirect server-side
-- Parâmetro na URL de destino
-- Enviado em evento beacon
+**Hypothesis**: It may be used as:
+- Token for server-side redirect
+- Parameter in destination URL
+- Sent in beacon event
 
 ### 2. Click Handler
 
-Não encontrei o click handler explícito. Em Compose, o click provavelmente:
-1. Usa o `target.value` (URL)
-2. Abre com Intent ou Custom Tabs
-3. Envia evento de click com `adDataToken`
+I didn't find the explicit click handler. In Compose, the click probably:
+1. Uses `target.value` (URL)
+2. Opens with Intent or Custom Tabs
+3. Sends click event with `adDataToken`
 
 ### 3. GraphQL Query
 
-Não encontrei a query GraphQL específica para ads. O campo `ads_content` provavelmente:
-- Vem **no mesmo response** do content da mensagem
-- É deserializado como parte do `Message.content[]`
+I didn't find the specific GraphQL query for ads. The `ads_content` field probably:
+- Comes **in the same response** as message content
+- Is deserialized as part of `Message.content[]`
 
 ---
 
-## ✅ Conclusões Confirmadas
+## ✅ Confirmed Conclusions
 
-| Aspecto | Confirmação |
-|---------|-------------|
-| Campo JSON `ads_content` | ✅ `az.u.Z = "ads_content"` |
-| Campo JSON `bazaar_content` | ✅ `y30.u @SerialName("bazaar_content")` |
-| Estrutura SearchAd | ✅ 10 campos identificados |
-| Estrutura Advertiser | ✅ id, name, url, faviconUrl |
-| adDataToken existe | ✅ Presente nos modelos |
-| Target é apenas URL | ✅ `AdTargetType.Url` único |
-| Nome interno "bazaar" | ✅ `SearchAds("bazaar")` |
-| BazaarContent = index 11 | ✅ No enum ContentType |
+| Aspect | Confirmation |
+|--------|--------------|
+| JSON field `ads_content` | ✅ `az.u.Z = "ads_content"` |
+| JSON field `bazaar_content` | ✅ `y30.u @SerialName("bazaar_content")` |
+| SearchAd structure | ✅ 10 fields identified |
+| Advertiser structure | ✅ id, name, url, faviconUrl |
+| adDataToken exists | ✅ Present in models |
+| Target is URL only | ✅ `AdTargetType.Url` unique |
+| Internal name "bazaar" | ✅ `SearchAds("bazaar")` |
+| BazaarContent = index 11 | ✅ In ContentType enum |
 
 ---
 
-## 📈 Diagrama Final Atualizado
+## 📈 Final Updated Diagram
 
 ```mermaid
 classDiagram
@@ -305,84 +305,84 @@ classDiagram
 
 ---
 
-## 🔄 Fluxo Completo Confirmado (API → UI)
+## 🔄 Complete Confirmed Flow (API → UI)
 
-### 1. Response da API Contém Ads
+### 1. API Response Contains Ads
 
-O campo `bazaar_content` vem **no mesmo response** da mensagem:
+The `bazaar_content` field comes **in the same response** as the message:
 
 ```java
-// z30.a.java - Serializer do wrapper
-pluginGeneratedSerialDescriptor.k("messageId", false);  // ID da mensagem
+// z30.a.java - Wrapper Serializer
+pluginGeneratedSerialDescriptor.k("messageId", false);  // Message ID
 pluginGeneratedSerialDescriptor.k("content", false);    // az.o0 = BazaarContentResult
 ```
 
-### 2. Transformação para Content Type
+### 2. Content Type Transformation
 
 ```java
-// v30.b.java - Linha 287-288
+// v30.b.java - Line 287-288
 public static final p0 h(z30.e eVar) {
     // ...
     if (eVar instanceof z30.c) {
-        // z30.c contém messageId + content (ads)
-        // Cria y30.u (BazaarContent) como content type
+        // z30.c contains messageId + content (ads)
+        // Creates y30.u (BazaarContent) as content type
         return new y30.u(((z30.c) eVar).a());
     }
 }
 ```
 
-### 3. Inserção na Lista de Conteúdos
+### 3. Insertion into Content List
 
 ```java
-// v30.b.java - Linha 401-411
+// v30.b.java - Line 401-411
 while (it6.hasNext()) {
     z0 z0Var = (z0) it6.next();
-    arrayList8.add(z0Var);  // Adiciona content normal
+    arrayList8.add(z0Var);  // Add normal content
     
-    // Para cada mensagem, verifica se há ads associados
+    // For each message, check if there are associated ads
     if (o0Var != null && (n4VarD = o0Var.d()) != null) {
         Iterable ads = linkedHashMap.get(new a6(n4VarD.f8312a));
-        // Adiciona ads após o content da mensagem
+        // Add ads after message content
         while (it7.hasNext()) {
-            arrayList8.add((z0) it7.next());  // ← ADS INSERIDOS AQUI
+            arrayList8.add((z0) it7.next());  // ← ADS INSERTED HERE
         }
     }
 }
 ```
 
-### 4. Renderização em Compose
+### 4. Compose Rendering
 
 ```java
-// u50.j5.java - Linha 275-291
+// u50.j5.java - Line 275-291
 if (!(z0Var instanceof y30.u)) {
-    throw error;  // Se não é BazaarContent, erro
+    throw error;  // If not BazaarContent, error
 }
 
-uVar2.g0(714576954);  // Marker para render
+uVar2.g0(714576954);  // Marker for render
 
-// Verifica analytics
+// Check analytics
 if (ol.w5.w(yy.z3.f74168i, uVar2, 0, 2)) {
-    // Feature flag ativo - renderiza ads
+    // Feature flag active - render ads
 }
 ```
 
 ---
 
-## ✅ Respostas Finais às 3 Perguntas
+## ✅ Final Answers to 3 Questions
 
-### 1. Ads vêm no mesmo response ou separado?
+### 1. Do ads come in the same response or separate?
 
-**✅ CONFIRMADO: Mesmo response**
+**✅ CONFIRMED: Same response**
 
-O campo `bazaar_content` vem **dentro do content da mensagem**, não em request separado.
+The `bazaar_content` field comes **inside the message content**, not in a separate request.
 
-Estrutura:
+Structure:
 ```
 Message
 ├── messageId
 ├── content[]
 │   ├── Content.Text
-│   ├── Content.BazaarContent  ← ADS AQUI
+│   ├── Content.BazaarContent  ← ADS HERE
 │   │   └── SearchAdsCarousel
 │   │       ├── adsRequestId
 │   │       ├── preamble
@@ -390,106 +390,106 @@ Message
 │   └── Content.Product
 ```
 
-### 2. adDataToken - como é usado?
+### 2. adDataToken - how is it used?
 
-**🔍 PARCIALMENTE CONFIRMADO**
+**🔍 PARTIALLY CONFIRMED**
 
-- Presente nos modelos API e Domain
-- É **obrigatório** no Domain model
-- Copiado durante transformação API → Domain
-- **USO**: Provavelmente:
-  - Enviado em eventos de beacon/analytics
-  - Ou usado como redirect token no click
+- Present in API and Domain models
+- Is **required** in Domain model
+- Copied during API → Domain transformation
+- **USE**: Probably:
+  - Sent in beacon/analytics events
+  - Or used as redirect token on click
 
-### 3. Gating - como funciona?
+### 3. Gating - how does it work?
 
-**✅ CONFIRMADO: Via Analytics/Feature Flag**
+**✅ CONFIRMED: Via Analytics/Feature Flag**
 
 ```java
 // u50.j5.java
 if (ol.w5.w(yy.z3.f74168i, uVar2, 0, 2)) {
-    // Feature flag verificado via analytics
+    // Feature flag verified via analytics
     if (!((Boolean) uVar2.j(a5.b3.f383a)).booleanValue()) {
-        ct.b.P(context).a();  // Registra analytics
+        ct.b.P(context).a();  // Log analytics
     }
 }
 ```
 
-O gating acontece:
-1. **Server-side**: Decide se envia `bazaar_content`
-2. **Client-side**: Verifica feature flag antes de renderizar
+Gating happens:
+1. **Server-side**: Decides whether to send `bazaar_content`
+2. **Client-side**: Checks feature flag before rendering
 
 ---
 
-## 📁 Ficheiros de Análise Completos
+## 📁 Complete Analysis Files
 
-| Ficheiro | Conteúdo |
-|----------|----------|
-| `CHATGPT_ADS_ANALYSIS.md` | Análise inicial V329 |
-| `DIFF_322_VS_329.md` | Quando ads foram introduzidos |
-| `DIFF_329_VS_013.md` | Evolução até V013 |
+| File | Content |
+|------|---------|
+| `CHATGPT_ADS_ANALYSIS.md` | Initial V329 analysis |
+| `DIFF_322_VS_329.md` | When ads were introduced |
+| `DIFF_329_VS_013.md` | Evolution to V013 |
 | `V013_DETAILED_ANALYSIS.md` | UI, Analytics, Feature Flags |
-| `EXECUTIVE_SUMMARY.md` | Resumo executivo |
-| `ARCHITECTURE_DIAGRAMS.md` | Diagramas Mermaid |
-| `JADX_DEEP_ANALYSIS.md` | Este documento |
+| `EXECUTIVE_SUMMARY.md` | Executive summary |
+| `ARCHITECTURE_DIAGRAMS.md` | Mermaid diagrams |
+| `JADX_DEEP_ANALYSIS.md` | This document |
 
 ---
 
 ---
 
-## 🔍 Investigação do Click Handler e adDataToken
+## 🔍 Click Handler and adDataToken Investigation
 
-### adDataToken - ONDE É USADO?
+### adDataToken - WHERE IS IT USED?
 
-**Resultado: NÃO é utilizado em nenhum lugar no código cliente!**
+**Result: NOT used anywhere in client code!**
 
-Após procura exaustiva:
+After exhaustive search:
 ```bash
 grep -rn "adDataToken\|f4559j\|f4587g" jadx_260/sources --include="*.java"
 ```
 
-Apenas encontrado:
-1. **Definição** no serializer (`az.f0`, `az.p0`)
-2. **Modelo** (`az.h0`, `az.r0`)
-3. **Cópia** no mapper (`bq.de`)
+Only found:
+1. **Definition** in serializer (`az.f0`, `az.p0`)
+2. **Model** (`az.h0`, `az.r0`)
+3. **Copy** in mapper (`bq.de`)
 
-**Conclusão**: O `adDataToken` provavelmente:
-- É **server-generated** para tracking de atribuição
-- Pode ser enviado **server-side** no redirect
-- Ou está como **"dead code"** ainda não ativado no cliente
+**Conclusion**: The `adDataToken` probably:
+- Is **server-generated** for attribution tracking
+- May be sent **server-side** in redirect
+- Or is **"dead code"** not yet activated on client
 
 ---
 
-### Click Handler - ONDE ESTÁ?
+### Click Handler - WHERE IS IT?
 
-**Resultado: Não encontrei explicitamente devido a obfuscação severa**
+**Result: Not found explicitly due to severe obfuscation**
 
-A renderização acontece em:
+Rendering happens in:
 
-1. **u50.j5.java** (linha 275) - Verifica `instanceof y30.u` (BazaarContent)
-2. **bb0.j.java** (linha 454) - Também verifica BazaarContent
-3. **Compose rendering** - Mas handlers estão obfuscados
+1. **u50.j5.java** (line 275) - Checks `instanceof y30.u` (BazaarContent)
+2. **bb0.j.java** (line 454) - Also checks BazaarContent
+3. **Compose rendering** - But handlers are obfuscated
 
-O **fluxo provável** de click:
+The **probable click flow**:
 ```
-1. User taps no ad card
-2. Compose onClick handler é invocado (obfuscado)
-3. target.value (URL) é extraído
-4. CustomTabsActivityResultContract abre Chrome Custom Tabs
-5. Beacon/analytics é enviado (possivelmente com adDataToken)
+1. User taps on ad card
+2. Compose onClick handler is invoked (obfuscated)
+3. target.value (URL) is extracted
+4. CustomTabsActivityResultContract opens Chrome Custom Tabs
+5. Beacon/analytics is sent (possibly with adDataToken)
 ```
 
 ---
 
 ### CustomTabsActivityResultContract
 
-Encontrado em `com/openai/platform/uri/CustomTabsActivityResultContract.java`:
+Found in `com/openai/platform/uri/CustomTabsActivityResultContract.java`:
 
 ```java
 public final class CustomTabsActivityResultContract extends b {
     @Override
     public final Intent createIntent(Context context, Object obj) {
-        // Cria Intent para abrir URL em Custom Tabs
+        // Creates Intent to open URL in Custom Tabs
         return new Intent(bVarB.Y)
             .setData((Uri) obj)
             .putExtra("...ACTIVITY_OPTIONS_BUNDLE", bundle);
@@ -497,55 +497,55 @@ public final class CustomTabsActivityResultContract extends b {
 }
 ```
 
-Usado em `c30/j.java` (linha 289) para abrir URLs externas.
+Used in `c30/j.java` (line 289) to open external URLs.
 
 ---
 
-## ✅ RESUMO FINAL DA INVESTIGAÇÃO
+## ✅ FINAL INVESTIGATION SUMMARY
 
-### O Que Foi CONFIRMADO (100%)
+### What Was CONFIRMED (100%)
 
-| Aspecto | Evidência |
-|---------|-----------|
-| **Estrutura de dados ads** | Classes `az.*` com todos os campos |
+| Aspect | Evidence |
+|--------|----------|
+| **Ads data structure** | Classes `az.*` with all fields |
 | **JSON field `ads_content`** | `az.u.Z = "ads_content"` |
-| **BazaarContent como content type** | `o30.i0` enum, index 11 |
-| **Ads vêm no mesmo response** | `z30.c` com `messageId` + `content` |
-| **Ads inseridos após mensagem** | `v30.b.j()` linha 411 |
-| **AdTarget tipo único: URL** | `az.e.Y = "Url"` |
-| **Carousel com Material Design** | `CarouselLayoutManager` |
-| **Chrome Custom Tabs para abrir** | `CustomTabsActivityResultContract` |
+| **BazaarContent as content type** | `o30.i0` enum, index 11 |
+| **Ads come in same response** | `z30.c` with `messageId` + `content` |
+| **Ads inserted after message** | `v30.b.j()` line 411 |
+| **AdTarget type unique: URL** | `az.e.Y = "Url"` |
+| **Carousel with Material Design** | `CarouselLayoutManager` |
+| **Chrome Custom Tabs to open** | `CustomTabsActivityResultContract` |
 
-### O Que FALTA (Não encontrado no código decompilado)
+### What's MISSING (Not found in decompiled code)
 
-| Aspecto | Razão |
-|---------|-------|
-| **Click handler exato** | Obfuscação dos componentes Compose |
-| **adDataToken sendo enviado** | Não encontrado no código cliente |
-| **Beacons/impressões** | Código de analytics muito obfuscado |
-| **Feature flags específicos** | Nomes de flags não visíveis |
+| Aspect | Reason |
+|--------|--------|
+| **Exact click handler** | Compose components obfuscation |
+| **adDataToken being sent** | Not found in client code |
+| **Beacons/impressions** | Analytics code heavily obfuscated |
+| **Specific feature flags** | Flag names not visible |
 
-### Hipótese para adDataToken
+### Hypothesis for adDataToken
 
-O `adDataToken` é provavelmente um **server-side tracking token**:
+The `adDataToken` is probably a **server-side tracking token**:
 
 ```
-1. Backend gera adDataToken único por impressão
-2. App recebe token junto com ad data
-3. Quando user clica, URL já contém parâmetros de tracking
-   (não precisa enviar token separadamente)
-4. OU: Click vai para /api/click?token=XXX que faz redirect
+1. Backend generates unique adDataToken per impression
+2. App receives token along with ad data
+3. When user clicks, URL already contains tracking parameters
+   (doesn't need to send token separately)
+4. OR: Click goes to /api/click?token=XXX which does redirect
 ```
 
 ---
 
-## 📱 Correlação com Análise de Logcat
+## 📱 Correlation with Logcat Analysis
 
-### Testes em Emulador (2026-01-20)
+### Emulator Tests (2026-01-20)
 
-Foram realizados dois testes em emulador Android API 35. Os resultados complementam a análise estática:
+Two tests were performed in Android API 35 emulator. The results complement the static analysis:
 
-#### Teste 1: License Check Bloqueou App
+#### Test 1: License Check Blocked App
 
 ```
 11:45:29 LicenseCheckException: Licensing service could not process request
@@ -553,39 +553,39 @@ Foram realizados dois testes em emulador Android API 35. Os resultados complemen
 11:45:38 System.exit called, status: 0
 ```
 
-**Implicações**:
-- O **Statsig SDK** é usado para feature flags
-- Timeout de 5000ms para fetch de configuração remota
-- **Feature flag de ads (`yy.z3.f74168i`)** provavelmente usa valor default (false) quando timeout
-- App com APK sideloaded não passa no license check da Play Store
+**Implications**:
+- The **Statsig SDK** is used for feature flags
+- 5000ms timeout for remote configuration fetch
+- **Ads feature flag (`yy.z3.f74168i`)** probably uses default value (false) on timeout
+- Sideloaded APK app doesn't pass Play Store license check
 
-#### Teste 2: Login Bem-Sucedido
+#### Test 2: Successful Login
 
-O segundo teste conseguiu fazer login via Google, confirmando:
-- Credential Manager API funciona
-- Fluxo de AssistedSignIn de 6 etapas
-- Database local: `ua-0192c290-6bd1-418f-9733-68052e3b870e__default_conversations.db`
+The second test successfully logged in via Google, confirming:
+- Credential Manager API works
+- 6-stage AssistedSignIn flow
+- Local database: `ua-0192c290-6bd1-418f-9733-68052e3b870e__default_conversations.db`
 
-#### Base de Dados de Conversas
+#### Conversations Database
 
-O UUID no nome da DB (`0192c290-6bd1-418f-9733-68052e3b870e`) é provavelmente o **account ID** usado internamente para armazenamento de conversas e dados de ads.
+The UUID in the DB name (`0192c290-6bd1-418f-9733-68052e3b870e`) is probably the **account ID** used internally for storing conversations and ads data.
 
 ---
 
-### Evidência Circunstancial de Ads (Favicon Fetch)
+### Circumstantial Evidence of Ads (Favicon Fetch)
 
 ```log
 14:35:03 WebDomainIconManager: Failed to obtain icon for 
   https://www.google.com/s2/favicons?sz=128&domain_url=openai.com
 ```
 
-O GMS tentou carregar o favicon do domínio `openai.com`. Isto pode indicar:
-1. UI mostrando ícone de advertiser (campo `faviconUrl` do modelo `Advertiser`)
-2. Ou simplesmente preview de link/conta
+GMS tried to load the favicon for `openai.com` domain. This may indicate:
+1. UI showing advertiser icon (`faviconUrl` field from `Advertiser` model)
+2. Or simply link/account preview
 
 ---
 
-### Diagrama do Fluxo Completo (Confirmado)
+### Complete Flow Diagram (Confirmed)
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -636,6 +636,5 @@ O GMS tentou carregar o favicon do domínio `openai.com`. Isto pode indicar:
 
 ---
 
-*Análise finalizada via JADX decompilation do APK Android do ChatGPT v1.2026.013*
-*Logcat correlation adicionada 2026-01-20*
-
+*Analysis finalized via JADX decompilation of ChatGPT Android APK v1.2026.013*
+*Logcat correlation added 2026-01-20*

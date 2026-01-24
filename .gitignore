@@ -7,3 +7,5 @@ dist
 .next
 coverage
 .claude
+AGENTS.md 
+CLAUDE.md
