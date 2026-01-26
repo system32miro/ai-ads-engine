@@ -7,5 +7,7 @@ dist
 .next
 coverage
 .claude
+.pnpm-store
+pnpm-store
 AGENTS.md 
 CLAUDE.md

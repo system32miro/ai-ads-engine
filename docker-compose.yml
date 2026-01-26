@@ -1,11 +1,24 @@
 services:
+  dev-init:
+    image: node:22-slim
+    user: "0:0"
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:cached
+      - node_modules:/workspace/node_modules
+      - pnpm_store:/pnpm-store
+    entrypoint: ["bash", "-lc"]
+    command: ["mkdir -p /pnpm-store /workspace/node_modules && chown -R 1001:1001 /pnpm-store /workspace/node_modules || true"]
+
   dev:
     image: node:22-slim
+    user: "1001:1001"
     working_dir: /workspace
     environment:
       # Keep pnpm store off the host filesystem
       PNPM_HOME: /pnpm
       PNPM_STORE_DIR: /pnpm-store
+      HOME: /tmp
     volumes:
       - .:/workspace:cached
       - node_modules:/workspace/node_modules

@@ -5,6 +5,7 @@ set -euo pipefail
 # Runs installs/build/lint/typecheck + smoke tests.
 
 ./scripts/dc.sh up -d postgres redis
+./scripts/dc.sh run --rm dev-init >/dev/null
 
 ./scripts/dc.sh run --rm dev bash -lc '
   set -euo pipefail
