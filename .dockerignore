@@ -1,0 +1,13 @@
+
+# keep dev images lean (even though dev uses a plain image)
+.git
+node_modules
+**/node_modules
+pnpm-store
+.pnpm-store
+**/.turbo
+**/dist
+**/build
+**/.next
+**/.cache
+.DS_Store

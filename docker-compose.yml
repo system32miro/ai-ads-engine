@@ -1,4 +1,19 @@
 services:
+  dev:
+    image: node:22-slim
+    working_dir: /workspace
+    environment:
+      # Keep pnpm store off the host filesystem
+      PNPM_HOME: /pnpm
+      PNPM_STORE_DIR: /pnpm-store
+    volumes:
+      - .:/workspace:cached
+      - node_modules:/workspace/node_modules
+      - pnpm_store:/pnpm-store
+    # corepack ships with node; this avoids installing pnpm on the host
+    entrypoint: ["bash", "-lc"]
+    command: ["corepack enable && corepack prepare pnpm@10.19.0 --activate && bash"]
+
   postgres:
     image: postgres:16
     environment:
@@ -9,6 +24,7 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
   redis:
     image: redis:7
     ports:
@@ -20,3 +36,5 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  node_modules:
+  pnpm_store:
