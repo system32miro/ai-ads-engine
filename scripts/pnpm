@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run pnpm via corepack without requiring `corepack enable` (which needs root).
+# Works in slim containers where /usr/local/bin is not writable by the dev user.
+
+exec node /usr/local/lib/node_modules/corepack/dist/pnpm.js "$@"

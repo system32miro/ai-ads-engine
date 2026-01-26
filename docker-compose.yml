@@ -1,4 +1,29 @@
 services:
+  dev-init:
+    image: node:22-slim
+    user: "0:0"
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:cached
+      - node_modules:/workspace/node_modules
+      - pnpm_store:/pnpm-store
+    entrypoint: ["bash", "-lc"]
+    command: ["set -e; mkdir -p /pnpm-store /workspace/node_modules; rm -rf /workspace/apps/*/node_modules /workspace/packages/*/node_modules || true; chown -R 1001:1001 /pnpm-store /workspace/node_modules /workspace/apps /workspace/packages || true"]
+
+  dev:
+    image: node:22-slim
+    user: "1001:1001"
+    working_dir: /workspace
+    environment:
+      # Keep pnpm store off the host filesystem
+      PNPM_HOME: /pnpm
+      PNPM_STORE_DIR: /pnpm-store
+      HOME: /tmp
+    volumes:
+      - .:/workspace:cached
+      - node_modules:/workspace/node_modules
+      - pnpm_store:/pnpm-store
+
   postgres:
     image: postgres:16
     environment:
@@ -9,6 +34,7 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
   redis:
     image: redis:7
     ports:
@@ -20,3 +46,5 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  node_modules:
+  pnpm_store:

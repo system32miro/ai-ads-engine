@@ -48,6 +48,29 @@ Impressions and clicks are tracked via a beacon system with full attribution:
 
 ## Quick start (local)
 
+### Recommended: container-only dev (no host deps)
+
+This repo supports a container-only workflow so you don't install Node/pnpm deps on the host:
+
+```bash
+# start infra + open a dev shell
+./scripts/dev-shell.sh
+
+# inside the container shell:
+cp .env.example .env
+pnpm install --frozen-lockfile
+pnpm build
+pnpm -C apps/ads-api start
+```
+
+Run the full validation suite (build/lint/typecheck + smokes) in containers:
+
+```bash
+./scripts/ci.sh
+```
+
+### Alternative: host Node + pnpm
+
 Prereqs: Node.js (>=20), `pnpm`, Docker (optional but recommended).
 
 ```bash
