@@ -7,8 +7,19 @@ set -euo pipefail
 ./scripts/dc.sh up -d postgres redis
 
 ./scripts/dc.sh run --rm dev bash -lc '
+  set -euo pipefail
+
   corepack enable
   corepack prepare pnpm@10.19.0 --activate
+
+  # Ensure a working env for container networking.
+  if [ ! -f .env ]; then
+    cp .env.example .env
+  fi
+
+  # Override host-based defaults for container execution.
+  # (These are safe dev values; production must set real secrets.)
+  perl -0777 -i -pe "s#^DATABASE_URL=.*$#DATABASE_URL=postgres://ads:ads@postgres:5432/ads#m; s#^REDIS_URL=.*$#REDIS_URL=redis://redis:6379#m; s#^GATEWAY_REDIS_URL=.*$#GATEWAY_REDIS_URL=redis://redis:6379#m; s#^OFFERS_SCHEDULER_REDIS_URL=.*$#OFFERS_SCHEDULER_REDIS_URL=redis://redis:6379#m" .env
 
   pnpm install --frozen-lockfile
 
