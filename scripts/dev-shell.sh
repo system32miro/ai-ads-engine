@@ -3,4 +3,4 @@ set -euo pipefail
 
 # Start infra (Postgres/Redis) and open a shell in the dev container.
 ./scripts/dc.sh up -d postgres redis
-exec ./scripts/dc.sh run --rm dev bash
+exec ./scripts/dc.sh run --rm dev bash -lc 'corepack enable && corepack prepare pnpm@10.19.0 --activate && bash'

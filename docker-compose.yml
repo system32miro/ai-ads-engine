@@ -10,9 +10,6 @@ services:
       - .:/workspace:cached
       - node_modules:/workspace/node_modules
       - pnpm_store:/pnpm-store
-    # corepack ships with node; this avoids installing pnpm on the host
-    entrypoint: ["bash", "-lc"]
-    command: ["corepack enable && corepack prepare pnpm@10.19.0 --activate && bash"]
 
   postgres:
     image: postgres:16
