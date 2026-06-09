@@ -299,3 +299,5 @@ See `SECURITY.md`.
 ## License
 
 MIT — see `LICENSE`.
+
+<!-- Froholdt webhook smoke test 2026-06-09T19:05:40Z -->
